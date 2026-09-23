@@ -11,7 +11,9 @@
 - **API base:** `http://<hub>/web/api/v1/device/`
 - **Server:** `Werkzeug/2.1.2 Python/3.8.3` (Flask dev server on the hub)
 - **Web UI:** Angular SPA "Anthem+", static assets under `/web/*`
-- **Probed hub firmware:** `2.88` (UI 3.23 / touch 5.7, amplifier 2.2, valve fw 10)
+- **Probed hub firmware:** `2.88` (UI 3.23 / touch 5.7, amplifier 2.2, valve fw 10); re-read on
+  **`3.13`** (UI 3.40) on 2026-09-23. What changed, the firmware/update endpoints and the web-UI
+  buttons that do nothing: [`firmware.md`](firmware.md).
 
 > **Firmware caveat.** The `nclpl/anthem_shower` HA integration was tested on
 > **fw 2.72**. This hub runs **2.88**, and behaviour differs — notably water
@@ -213,7 +215,7 @@ Live response, 2026-08-18 (this install):
 | field | meaning | notes |
 |---|---|---|
 | `maxshowerduration` | **max shower duration, MINUTES** | dropdown offers only `15 / 30 / 45 / 60` |
-| `warmupmode` | `on` / `off` / `pause` | `on` = "Water Stays ON"; only `on` observed |
+| `warmupmode` | `on` / `off` / `pause` | `on` = "Water Stays ON"; only `on` observed. **3.13: a boolean, with a separate `pausemode` boolean** |
 | `zoneN.warmupOutlets` | outlets opened during warm-up | 1-based **within the zone** |
 | `zoneN.defaultOutlets` | outlets the shower settles to | `[]` means the zone stays shut |
 | `zoneN.defaultTemp` / `defaultFlow` | °F / percent | `"102"` → `0x184` (388); `"100"` → `0xC8` (200) |
@@ -559,6 +561,9 @@ unsecured path — there's nothing to present as "secure."
   a mode switch. These need a live pairing experiment to answer.
 
 ### 5.6 fw 2.88 web-UI bug: unsecured bulbs are never sent to the hub
+
+> **Still present on 3.13** (2026-09-23): the scan loop and the list-clearing line are unchanged
+> apart from minifier renames.
 
 The scan loop (`executeApiSequentially`) is hardcoded to send the **secured**
 list on *both* calls:

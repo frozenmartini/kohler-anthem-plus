@@ -144,6 +144,11 @@ one. The measured-flow byte (byte 6) is also flat zero on the same system, which
 This is also a reminder that the fixture's own settings shape the wire data. A field reading
 zero may mean "disabled", not "unsupported".
 
+> **Tested 2026-09-23, hub firmware 3.13, flow control ON:** `atFlow` and byte 6 stayed zero in
+> every valve word across two full rounds of flow requests (idle, 25–160 byte setpoints, both
+> zones). So they are not populated with flow control on either — at least on this hardware.
+> See [`../architecture.md`](../architecture.md#hub-flow-control-on-313--the-4-error-is-fixed-after-a-recalibration).
+
 <details>
 <summary>How this was resolved, and what was ruled out first</summary>
 

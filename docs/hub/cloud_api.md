@@ -81,7 +81,7 @@ Legend: **[LIVE]** = exercised live this session; **[STATIC]** = derived from th
 | Hub diagnostics | `/devices/api/{version}/device-management/hub-diagnostics/{deviceId}` | [STATIC] |
 | Hub diagnostics (active errors) | `/devices/api/v1/device-management/hub-diagnostics/{deviceId}/active` | [STATIC] |
 | Hub water usage | `/devices/api/{version}/device-management/hub-usage/{deviceId}?FromDate=&ToDate=&Interval=` | [STATIC] `AnthemHubWaterUsageModel` — same three PascalCase queries as `gcs-usage` (untested here), see [`../gcs/api.md`](../gcs/api.md#gcs-usage--per-period-water-usage-the-series-behind-the-apps-chart) |
-| Hub firmware version | `/platform/api/v1/firmware/hub/{deviceId}?releasetarget=Public` | [STATIC] |
+| Hub firmware version | `/platform/api/v1/firmware/hub/{deviceId}?releasetarget=Public` | **[LIVE]** offered version, size, `otaStatus`, a storage path — see [`firmware.md`](firmware.md) |
 
 ### 2.2 Commands — `/platform/api/v1/commands/hub/…`
 
@@ -98,7 +98,7 @@ Legend: **[LIVE]** = exercised live this session; **[STATIC]** = derived from th
 | Steam experience start/stop | `POST …/steam/experience/control` | `Experience` | [STATIC] |
 | Ice-bath/ice-shower experience | `POST …/iceshower/experience/control` | `Experience` | [STATIC] |
 | Factory reset ⚠ | `POST …/factoryreset` | `FaucetFactoryReset` | [STATIC] — destructive |
-| Firmware update | `POST /platform/api/v1/firmware/hub/{deviceId}` | — | [STATIC] |
+| Firmware update | `POST /platform/api/v1/firmware/hub/{deviceId}` | — | [STATIC] — starts an install. After an update, every command here can be refused with `903` "OTA in progress" for hours — see [`firmware.md`](firmware.md#after-the-update--ota-in-progress-903) |
 
 ---
 
@@ -187,7 +187,8 @@ Model: `AnthemHubUpdateFavoriteRequestModel`. A favourite bundles **independent*
 > showerheads, multiple body sprays, and tub filler permit more than a single head. The GCS
 > valve does none of this, so the two devices may hold different types for the same fixture
 > on purpose. On firmware **2.88** the calculation is buggy and the recommended workaround is
-> to disable flow control system-wide. See
+> to disable flow control system-wide. **3.13 fixes it after a recalibration** — see
+> [`../architecture.md`](../architecture.md#hub-flow-control-on-313--the-4-error-is-fixed-after-a-recalibration). See
 > [`../architecture.md`](../architecture.md#outlet-types-mean-different-things-on-the-two-devices).
 
 **Outlet position → physical outlet** is defined per install in `hub-configuration`

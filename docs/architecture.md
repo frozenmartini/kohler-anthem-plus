@@ -133,7 +133,60 @@ body sprays*, and *tub filler* all allow a higher maximum than a single showerhe
 handshower. The valve applies no such logic — it honours whatever flow byte it is given,
 within its calibrated range.
 
+### HUB flow control on 3.13 — the ×4 error is fixed after a recalibration
+
+**Measured 2026-09-23, hub firmware 3.13, flow control enabled, first-gen touchscreen
+disconnected, every step driven from the Anthem Plus touchscreen.** The 2.88 section below is
+kept as the record it replaces. Update details: [`hub/firmware.md`](hub/firmware.md).
+
+**Recalibrate after updating.** The update rescaled the stored flow calibration to exactly ¼
+(zone 2 ports 1.65 / 1.78 / 6.80 gpm → 0.41 / 0.45 / 1.70). With that calibration every request
+collapsed to the floor, `0x14` (20), exactly as on 2.88. A fresh calibration restored realistic
+figures — zone 1 1.92 / 1.25 / 0.99, zone 2 1.65 / 1.72 / 7.20 gpm — and the results below are
+from after it.
+
+| Zone / outlets | Anthem Plus asks | valve byte, 3.13 | 2.88 |
+|---|---|---|---|
+| zone 2, outlet 1 | 100 % | `0x19` (25) | `0x14` (20) |
+| zone 2, outlets 1+2 | 100 % | `0x33` (51) | `0x21` (33) |
+| zone 2, outlets 1+2+3 | 100 % | `0xA0` (160) | `0x28`/`0x29` (40/41) |
+| zone 2, outlets 1+2+3 | 50 / 40 / 20 % | `0x50` / `0x40` / `0x20` (80 / 64 / 32) | 60 % → `0x18` (24) |
+| zone 1, outlets 1+2+3 | 100 % / 60 % | `0x3F` (63) / `0x25` (37) | `0x14` (20), never moved |
+| idle, flow control on | — | `0x14` (20) | `0x14` (20) |
+
+1. **Exactly 4× 2.88, and linear.** 1.60 byte per percent on zone 2 with three outlets, against
+   0.40 on 2.88. The owner confirms it from the shower.
+2. **At 100 %, the byte is the sum of the open outlets' calibrated flow**, at ≈15.1 byte per gpm:
+   1.65 gpm → 25, 3.37 → 51, 10.57 → 160, and zone 1's 4.16 → 63. So 200 ≈ **13.2 gpm** — an
+   independent confirmation of the 13.03 gpm per-zone scale fitted on 2026-08-14.
+   "100 %" means 100 % of the calibrated flow of whichever outlets are open, **not** a fully open
+   valve.
+3. **That is why flow control's maximum is weaker than flow control off.** Off, the valve sits at
+   `0xC8` (200) whatever is open. On, a single zone-2 outlet tops out at `0x19` (25), 12.5 % of the
+   valve — its calibrated figure, which is lower than what the plumbing delivers fully open.
+4. **Outlets add; they do not share.** Opening the tub filler (zone 2 port 3, 7.20 gpm) took zone 2
+   from 51 to 160, adding its flow rather than dividing the existing budget; the owner felt no
+   loss at the other two outlets beyond a brief dip as the high flow started. On 2.88 the same
+   step went 33 → 40, which starves them.
+5. **Zones are independent.** Zone 2 at 50 % was `0x50` (80) both alone and with zone 1 running.
+6. **The floor is `0x14` (20)**, the outlets' configured minimum. Anything below it clamps; on a
+   single zone-2 outlet, every setting from 80 % down gives the same flow.
+7. **`atFlow` and the measured-flow byte stay zero** with flow control on — now tested, still
+   never populated.
+8. **Warm-up is not throttled**: warm-up outlets open at `0xC8` (200) with flow control on.
+
+*Inference, not measured:* 2.88's bug fits a unit error — the calibrated flow sent on the
+`flowSetpoint` scale (byte ÷ 4) where the byte scale was expected. ×4 is exactly the gap, and the
+update rescaling the stored calibration by ¼ fits a change of unit. Proving it needs the
+HUB→valve command, which the cloud stream does not carry.
+
+**For this integration:** flow percentages are read against `0xC8` (200). With flow control on,
+the Anthem Plus's "100 %" on one zone-2 outlet reads as about 12 % in Home Assistant. Flow set
+from Home Assistant goes straight to the valve and bypasses the controller's scaling.
+
 ### HUB flow control is throttled — effect MEASURED, mechanism UNKNOWN
+
+> **Firmware 2.88.** On 3.13 the ×4 error is fixed after a recalibration — see the section above.
 
 > **⚠️ Corrected later the same day (2026-08-14).** This section first appeared as
 > *"double calibration — MEASURED"*, asserting that both devices scale in series and that the
