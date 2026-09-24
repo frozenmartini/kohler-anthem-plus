@@ -443,6 +443,65 @@ Music Only(3) SD music(4) V1Z1O1(5) AllOff-omit(6)`; water experiences:
 `Warm Up(17) Cool Down(18) Sleep Simple(19) Wake Up(20) Shine(21)`;
 ice-shower: `Beginner Ice Shower(22) Advanced Ice Shower(23)`.
 
+### Reading favourites: `gcs_favorites` — and the timer 3.13 added
+
+```
+GET /web/api/v1/device/get_favorites_details     (Bearer token required)
+GET /web/api/v1/device/gcs_favorites             (Bearer token required)
+```
+
+`get_favorites_details` is **only a name list** — `{"favorites":[{"text":"Default","value":1}]}`.
+The full records come from **`gcs_favorites`**, which is what the web UI's `getFavorites()`
+reads. Both are GETs; like every PIN login, reading them disables the valve's warm-up (§3a).
+
+Live response on **3.13**, 2026-09-24, one favourite created in the app with timing "off":
+
+```json
+{"favorites":[{"id":1,"name":"Default","duration":0,
+  "water":{"duration":180.0,
+           "zone1":{"temperature":null,"flowRate":null,"outlets":null,"outletState":null},
+           "zone2":{"temperature":102,"flowRate":100,"outlets":1,"outletState":[1,0,0,0,0,0]}},
+  "steam":{"temperature":null,"time":null},
+  "light":{"groupA":{"brightness":null,"color":null},
+           "groupB":{"brightness":null,"color":null},
+           "groupC":{"brightness":null,"color":null}},
+  "lumiwave":{"brightness":null,"color":null,"dsprprevcoloray":null},
+  "music":{"source":null,"volume":null}}],
+ "recordedexperiences":[]}
+```
+
+**2.88 compared with 3.13.** `gcs_favorites` exists on both. No 2.88 response was captured, so the
+2.88 column is what the 2.88 web UI bundle reads from each record. The bundle is the hub's own
+client, but that is not a live read. The 3.13 column is the live response above.
+
+| Field | 2.88 | 3.13 |
+|---|---|---|
+| `id`, `name` | ✓ | ✓ |
+| `water.zone1` / `zone2` `.{temperature, flowRate, outlets}` | ✓ | ✓ |
+| `water.zoneN.outletState` | not read by the UI; present in the 2.88 MQTT record | ✓ |
+| `steam.{temperature, time}` | ✓ | ✓ |
+| `light.groupA/B/C.{brightness, color}` | ✓ | ✓ |
+| `lumiwave.{brightness, color}` | ✓ | ✓ (plus a `dsprprevcoloray` key, spelled that way) |
+| `music.{source, volume}` | ✓ | ✓ |
+| **`water.duration`** | — | **new** — the favourite's water time, **minutes** |
+| **`duration`** (top level) | — | **new** — `0` observed, meaning unknown |
+| `recordedexperiences` (beside `favorites`) | not read by the UI | `[]` |
+
+The bundles agree field for field: every field the UI reads is read the same number of times in both
+builds, except `water.duration`, which appears only in 3.13. Neither build reads the top-level
+`duration`.
+
+**`180` means "off".** The 3.13 UI shows a favourite's water time as `| N min`, and hides it when
+`water.duration` is 180. A favourite set to timing "off" in the app was stored as `180.0`. So
+"off" is a 3-hour water time, not an unlimited one. Whether it can run past the valve's own
+`maximumRunTime` (3600 s on this install; see [`../gcs/api.md` — two independent timers](../gcs/api.md#-confirmed-2026-08-17--two-independent-timers-hardware-maximumruntime-vs-software-preset-time),
+where the lower of the two wins) is **not yet measured**.
+
+The same record, with the same two new fields, arrives over cloud MQTT as `FAVORITES_SNAPSHOT`.
+On 2.88 neither field appeared there.
+The cloud REST read of favourites ([`cloud_api.md`](cloud_api.md) §5.2) had no duration key on
+2.88; it has not been re-read on 3.13.
+
 ---
 
 ## 5. LIGHTING — pairing & control

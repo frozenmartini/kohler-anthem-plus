@@ -109,25 +109,9 @@ the scan loop still sends only the secured list.
 
 ## What changed from 2.88 to 3.13
 
-| Area | 2.88 | 3.13 |
-|---|---|---|
-| Hub version (`get_hub_version_info`) | `2.88` | `3.13` |
-| Control UI / UI assets | 3.23 / 2.31 | 3.40 / 2.39 |
-| Hub web UI | — | one new feature: **Anthem Sensor** (a GPIO sensor accessory). Endpoints `get_gpio_sensor_card_info`, `get_gpio_sensor_settings`; command `update_gpio_sensor_settings`. Nothing removed. |
-| `get_valve_settings.warmupmode` | `"on"` / `"off"` / `"pause"` (string) | **boolean**, plus a new `pausemode` boolean |
-| `get_hub_settings` | — | new `timeLimit` (minutes) and `timeLimitEnabled` — the **Ambiance Accessories Time Limit**: music and lighting switch off after that long without interaction. **On, 10 min, by default.** |
-| Stored flow calibration (`get_flowrate_calibration_details`, `gcs_system_profile.flowrates`) | e.g. zone 2 ports 1.65 / 1.78 / 6.80 gpm | **exactly ¼** after the update (0.41 / 0.45 / 1.70); **1.65 / 1.72 / 7.20 after recalibrating** |
-| Flow control | broken (×¼) | **works after a recalibration** — see architecture.md |
-| `get_valvecard_info` serial | placeholder `GCSVALVE001` | the real serial, printed as the decimal character codes of its digits |
-| `get_gcs_ui_settings` | — | new `valve_mismatch` |
-| Zigbee | — | not changed by the update itself |
-
-**Not changed:** scald limit, max shower duration, warm-up outlets, the hub clock's timezone
-offset, `autoupdates`, the `get_online_fw_updates` timeout, the buttons above.
-
-**The PIN login still disables the valve's warm-up** — every `request_user_login` on 3.13 was
-still followed by `warmUpDisabled` on the valve, as documented for 2.88 in
-[`local_api.md` §3a](local_api.md#3a--get_valve_settings--the-only-readable-source-of-max-shower-duration).
+Moved to its own page, [`firmware_changes.md`](firmware_changes.md). It is a per-version record of
+what each firmware changed: settings, fields, the web UI, and the new Ambiance Accessories Time
+Limit and favourite water time in 3.13.
 
 ## Endpoints the hub web UI uses that were not otherwise documented
 
