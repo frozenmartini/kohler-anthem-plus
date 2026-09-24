@@ -49,9 +49,8 @@ see [What would actually settle it](#7-what-would-actually-settle-it).
 `get_zigbee_status → {"status":"false"}` and `get_hub_settings.zigbeeEnabled → false`,
 even though the 2026-08-10 local-probing notes (a private handoff, since folded into
 [`local_api.md`](local_api.md)) recorded it as enabled on 2026-08-10. Something turned it back off in between — plausibly
-the controller reboots documented in
-[`../gcs/valve_reboot_fault.md`](../gcs/valve_reboot_fault.md), which were frequent in that
-window. **Always check the radio state before concluding anything about pairing**; it was
+the controller reboots, caused by a faulty smart outlet on its power supply, which were
+frequent in that window. **Always check the radio state before concluding anything about pairing**; it was
 re-enabled here with `toggle_zigbee` (which is a *toggle*, not a set — read the state
 first).
 

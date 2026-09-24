@@ -950,6 +950,11 @@ Konnect app.
   as supported. Sengled has wound down as a company, though the bulbs are still sold — the
   real gap is that no Sengled bulb has ever been tried here. The one attempt used Philips Hue
   and did not pair. See [`hub/lighting.md`](hub/lighting.md).
+* **Anthem Plus firmware 3.13 ends favourites early.** A Kohler bug: the controller drops a
+  running favourite at an unpredictable moment, anywhere from seconds to minutes in, and leaves
+  the water running. The touchscreen leaves favourite mode too, and the `Favourite` dropdown
+  follows it back to `Off`. The water then runs until you stop it, or until the valve's own
+  run-time limit. See [`hub/firmware_changes.md`](hub/firmware_changes.md#-favourites-drop-out-early-on-313--a-kohler-bug).
 * **Warmup's selected outlets can't be read** from the cloud API.
 * **One valve command at a time.** The valve reports a command back about a second after
   accepting it, and the next command is built from that report. Two valve commands inside that

@@ -16,7 +16,7 @@ known only from the hub's web-UI bundle, the text says so.
 | Hub web UI | — | one new feature: **Anthem Sensor** (a GPIO sensor accessory). Endpoints `get_gpio_sensor_card_info`, `get_gpio_sensor_settings`; command `update_gpio_sensor_settings`. Nothing removed. |
 | `get_valve_settings.warmupmode` | `"on"` / `"off"` / `"pause"` (string) | **boolean**, plus a new `pausemode` boolean |
 | `get_hub_settings` | — | new `timeLimit` and `timeLimitEnabled`: the **Ambiance Accessories Time Limit**. **On, 10 min, by default.** See [below](#ambiance-accessories-time-limit). |
-| Favourites (`gcs_favorites`, MQTT `FAVORITES_SNAPSHOT`) | no time | new **`water.duration`** (minutes; `180` = "off") and a top-level `duration`. See [below](#favourites-gain-a-water-time). |
+| Favourites (`gcs_favorites`, MQTT `FAVORITES_SNAPSHOT`) | no timer; a favourite runs until stopped | **a timer per favourite**, stored as `water.duration` in minutes (`0.5` … `60`, `180` = "off"), plus a top-level `duration`. ⚠️ Favourites also **drop out early** on 3.13. See [below](#favourites-gain-a-timer). |
 | Stored flow calibration (`get_flowrate_calibration_details`, `gcs_system_profile.flowrates`) | e.g. zone 2 ports 1.65 / 1.78 / 6.80 gpm | **exactly ¼** after the update (0.41 / 0.45 / 1.70); **1.65 / 1.72 / 7.20 after recalibrating** |
 | Flow control | broken (×¼) | **works after a recalibration**. See [`../architecture.md`](../architecture.md#hub-flow-control-on-313--the-4-error-is-fixed-after-a-recalibration). |
 | `get_valvecard_info` serial | placeholder `GCSVALVE001` | the real serial, printed as the decimal character codes of its digits |
@@ -89,17 +89,119 @@ So a write built from a stale read can set any of those back. The setup wizard s
 All three can be tested at the fixture: start music from Home Assistant and do not touch the
 panel. Then check whether it stops after 10 minutes, and whether MQTT reports the stop.
 
-### Favourites gain a water time
+### Favourites gain a timer
+
+**New in 3.13: a favourite can carry a timer.** The Konnect app offers 30 s; 1–10 min; 15, 20,
+25, 30, 45 and 60 min; and **off**. Off is the default, and it is how every favourite behaved on
+2.88: no timer of the favourite's own. The valve's `maximumRunTime` still applies either way. On
+this install that is 3600 s, and a favourite with timing off was cut there on 2026-09-24.
 
 The full favourite record is `GET gcs_favorites`, and its shape on both firmwares is in
 [`local_api.md` §4](local_api.md#reading-favourites-gcs_favorites--and-the-timer-313-added).
-In short:
+The same record arrives over cloud MQTT as `FAVORITES_SNAPSHOT` after every create or edit, so
+the timer can be read without signing in to the hub.
 
-- 3.13 adds **`water.duration`**, in minutes, and a top-level **`duration`**. `0` has been
-  observed for the top-level one, and its meaning is unknown.
-- The Konnect app's timing **"off" is stored as `water.duration: 180.0`**. The 3.13 web UI hides
-  the time when it is 180. So "off" is a 3-hour water time, not an unlimited one.
-- The same two fields appear in the MQTT `FAVORITES_SNAPSHOT`. On 2.88 neither did.
-- **Not yet measured:** whether a 180-minute favourite runs past the valve's own `maximumRunTime`,
-  which is 3600 s on this install. The lower of the two timers normally wins; see
-  [`../gcs/api.md`](../gcs/api.md#-confirmed-2026-08-17--two-independent-timers-hardware-maximumruntime-vs-software-preset-time).
+**The timer is `water.duration`, in minutes, as a decimal.** Four favourites created in the app
+on 2026-09-24:
+
+| Timer set in the app | `water.duration` |
+|---|---|
+| 30 s | `0.5` |
+| 2 min | `2.0` |
+| 15 min | `15.0` |
+| off | `180.0` |
+
+`180` is the value that means "off": the 3.13 web UI shows `| N min` for every other value and
+hides it at 180. The top-level **`duration`** was `0` on all four, and its meaning is unknown.
+Neither field exists on 2.88, in `gcs_favorites` or in `FAVORITES_SNAPSHOT`.
+
+**Activation looks the same with or without a timer.** `FAVORITE_STS` carries only
+`{"id", "name", "status"}` on 3.13, exactly as on 2.88. The timer is not in it.
+
+**When the timer runs out, the hub stops the water.** The 30 s favourite ran 30 s and the 2 min
+favourite ran 2 min 00 s. At the end, in this order:
+
+1. `SHOWER_VALVE_STS` with `favoriteid: "0"`, the running zones still ON, and `flowrate`
+   reported as `100`
+2. `FAVORITE_STS` `status: "OFF"`
+3. The valve's `GCS_SOLO_STS` with every outlet mask `0x00`, followed by `SHOWER_VALVE_STS`
+   with both zones OFF
+
+**The flow each favourite sends follows the flow calibration.** With flow control on, the flow
+byte the valve receives is the favourite's percentage × the open outlets' calibrated gpm × ≈15.1.
+Below `0x14 (20)`, the outlets' `minimumFlowrate`, it is raised to `0x14`. That is the same rule
+measured in
+[`../architecture.md`](../architecture.md#hub-flow-control-on-313--the-4-error-is-fixed-after-a-recalibration).
+All seven zones in the four favourites matched it:
+
+| Favourite zone | Asks for | Outlets (calibrated gpm) | % × gpm × 15.1 | Valve received |
+|---|---|---|---|---|
+| 30 s, zone 1 | 30 % | 1, 2, 3 (4.16) | 18.8 | `0x14 (20)`, floor |
+| 30 s, zone 2 | 60 % | 1, 2 (3.37) | 30.5 | `0x1E (30)` |
+| 2 min, zone 1 | 50 % | 3 (0.99) | 7.5 | `0x14 (20)`, floor |
+| 2 min, zone 2 | 100 % | 1 (1.65) | 24.9 | `0x19 (25)` |
+| 15 min, zone 1 | 50 % | 1 (1.92) | 14.5 | `0x14 (20)`, floor |
+| 15 min, zone 2 | 100 % | 2 (1.72) | 26.0 | `0x1A (26)` |
+| off, zone 2 | 100 % | 1 (1.65) | 24.9 | `0x19 (25)` |
+
+`SHOWER_VALVE_STS` keeps reporting the favourite's own percentage (`30`, `60`, `50`, `100`), not
+the byte the valve was given.
+
+### ⚠️ Favourites drop out early on 3.13 — a Kohler bug
+
+**The hub ends a running favourite on its own, at an unpredictable moment, and leaves the water
+running.** It happened in six of the eight favourite runs on 2026-09-24, all started at the
+touchscreen with nothing else sending commands:
+
+| Favourite | Timer | Ran for | Ended by |
+|---|---|---|---|
+| Default | off | 9 min 06 s | early drop |
+| Default | off | 6 min 34 s | early drop |
+| Default | off | 59 s | early drop |
+| Default | off | 5 s | early drop |
+| Default | off | 8 min 26 s | early drop |
+| thirty seconds | 30 s | 30 s | its timer |
+| two minutes | 2 min | 2 min 00 s | its timer |
+| fifteen minutes | 15 min | 42 s | early drop |
+
+An early drop is:
+
+1. `SHOWER_VALVE_STS` with `favoriteid: "0"` and the favourite's own settings unchanged
+2. `FAVORITE_STS` `status: "OFF"`
+3. **Nothing from the valve.** The water runs on at the favourite's settings until something else
+   stops it, or until the valve's `maximumRunTime`.
+
+**The touchscreen agrees with MQTT.** The owner watched one drop happen. The touchscreen left
+favourite mode at the moment the hub reported OFF, going from the favourite's timer view to the
+ordinary shower view. So the hub really does end the favourite. MQTT reports it accurately.
+
+What was ruled out:
+
+- **Home Assistant.** No command was sent around any drop.
+- **The valve.** It reports every change of state, and it sent nothing at any of the six drops.
+  The one thing that cannot be ruled out is a command repeating the settings already in force,
+  because that would change nothing and so send nothing.
+- **The favourite's timer.** Five of the drops were on timing off, one on 15 min, all at
+  different times.
+- **The flow calibration mismatch.** The 30 s and 2 min favourites both held zone 1 at the
+  `0x14` floor, well off what they asked for, and still ran to their timers.
+- **The hub's readable system report.** `gcs_system_report` has no entry at or near any drop. Its
+  detailed logs are in the password-encrypted archive.
+
+The two short favourites may simply have finished before a drop came. **Not yet tried:** the same
+favourites with flow control off.
+
+**What this means in Home Assistant.** The controller's `Favourite` dropdown follows
+`FAVORITE_STS`, so it goes back to `Off` at the drop, correctly. The water does not stop, and the
+controller's own shower state still shows it running.
+
+### Also seen on 3.13, not yet explained
+
+- **Cloud delivery lag.** On 2026-09-24 the hub's messages for one favourite activation reached
+  MQTT **40 s** after the hub timestamped them. The rest of the day's traffic arrived within
+  about a second.
+- **A `stopall` that did nothing.** `stopall` sent from Home Assistant at 13:25:51 local on
+  2026-09-24 produced no MQTT message from the hub or the valve, and the water kept running.
+  `valvecontrol` OFF (the controller's default-shower switch), sent about a minute later, stopped
+  it at once. The Home Assistant log has no error for it. Whether Kohler's cloud accepted the
+  `stopall` is not established, and this is one occurrence so far.

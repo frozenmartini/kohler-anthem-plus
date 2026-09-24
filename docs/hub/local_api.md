@@ -483,7 +483,7 @@ client, but that is not a live read. The 3.13 column is the live response above.
 | `light.groupA/B/C.{brightness, color}` | ✓ | ✓ |
 | `lumiwave.{brightness, color}` | ✓ | ✓ (plus a `dsprprevcoloray` key, spelled that way) |
 | `music.{source, volume}` | ✓ | ✓ |
-| **`water.duration`** | — | **new** — the favourite's water time, **minutes** |
+| **`water.duration`** | — | **new** — the favourite's timer, **minutes** as a decimal; `180` = off |
 | **`duration`** (top level) | — | **new** — `0` observed, meaning unknown |
 | `recordedexperiences` (beside `favorites`) | not read by the UI | `[]` |
 
@@ -491,11 +491,15 @@ The bundles agree field for field: every field the UI reads is read the same num
 builds, except `water.duration`, which appears only in 3.13. Neither build reads the top-level
 `duration`.
 
-**`180` means "off".** The 3.13 UI shows a favourite's water time as `| N min`, and hides it when
-`water.duration` is 180. A favourite set to timing "off" in the app was stored as `180.0`. So
-"off" is a 3-hour water time, not an unlimited one. Whether it can run past the valve's own
-`maximumRunTime` (3600 s on this install; see [`../gcs/api.md` — two independent timers](../gcs/api.md#-confirmed-2026-08-17--two-independent-timers-hardware-maximumruntime-vs-software-preset-time),
-where the lower of the two wins) is **not yet measured**.
+**`water.duration` is the favourite's timer, new in 3.13.** The Konnect app offers 30 s; 1–10
+min; 15, 20, 25, 30, 45 and 60 min; and off. They are stored in minutes, so 30 s is `0.5`, 2 min
+is `2.0` and 15 min is `15.0`. **Off is `180`**: the 3.13 UI shows a favourite's time as
+`| N min` and hides it at 180. Off is the default, and it is how every favourite behaved on 2.88.
+With the timer off, the valve's own `maximumRunTime` still applies. A favourite with timing off
+was cut at that limit (3600 s) on 2026-09-24; see
+[`../gcs/api.md` — two independent timers](../gcs/api.md#-confirmed-2026-08-17--two-independent-timers-hardware-maximumruntime-vs-software-preset-time).
+What the timer does when it runs out, and the early-drop bug, are in
+[`firmware_changes.md`](firmware_changes.md#favourites-gain-a-timer).
 
 The same record, with the same two new fields, arrives over cloud MQTT as `FAVORITES_SNAPSHOT`.
 On 2.88 neither field appeared there.

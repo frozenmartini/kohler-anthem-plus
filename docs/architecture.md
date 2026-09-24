@@ -807,8 +807,8 @@ captures showing different `sysid`s may be the same device seen through differen
 types.
 
 **The mapping is identical before and after the 2026-08-14 factory reset, on the same
-`deviceid` (`gcs-sio32343h7` for the valve, `gcs-sious0103D` for the HUB)** — checked against
-`logs/2026-08-14_valve_reboot_fault/`. A factory reset changed neither. `deviceid` and
+`deviceid` (`gcs-sio32343h7` for the valve, `gcs-sious0103D` for the HUB)**. A factory
+reset changed neither. `deviceid` and
 `sku` are the identity fields; `sysid` is not.
 
 **When both report the same fact, trust the GCS word.** The HUB's `SHOWER_VALVE_STS` lags

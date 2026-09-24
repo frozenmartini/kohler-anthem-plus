@@ -30,7 +30,7 @@ card, not a sender.
 real communication happens.** Owner-established, 2026-08-18. It is consistent with everything
 else in the docs: the valve has [two interface ports](../architecture.md), the Anthem Plus is
 wired to the second one, and during a controller power-cycle
-[the valve saw the wired link return before the controller's web server came back](../gcs/valve_reboot_fault.md).
+the valve saw the wired link return before the controller's web server came back.
 
 **We cannot sniff that link.** No document in this folder observes it. Every statement here
 about what a device "knew" is an inference from something else.

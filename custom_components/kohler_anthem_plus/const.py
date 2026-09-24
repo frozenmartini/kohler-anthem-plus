@@ -335,10 +335,10 @@ RELOAD_IGNORED_DATA_KEYS = frozenset(
 # `HUB_LOCAL_POLL_SECONDS` all lived here, alongside `anthem_plus/hub_local.py`.
 #
 # They existed to diagnose the valve reboot fault, and that investigation is closed: the
-# cause was a failing Moes smart outlet, not the Kohler hardware
-# (`docs/gcs/valve_reboot_fault.md`). With both devices moved off it, the counters had no
-# remaining question to answer — and the probe was the integration's **only** polling loop
-# in an otherwise push-only design, at 1 Hz against the controller.
+# cause was a failing Moes smart outlet, not the Kohler hardware. With both devices moved
+# off it, the counters had no remaining question to answer — and the probe was the
+# integration's **only** polling loop in an otherwise push-only design, at 1 Hz against the
+# controller.
 #
 # Stale keys may remain in the config entry on installations that ran the old code; they are
 # ignored. `_async_purge_removed_diagnostics` in `__init__.py` strips them on load.

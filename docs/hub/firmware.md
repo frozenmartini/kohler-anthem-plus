@@ -111,7 +111,7 @@ the scan loop still sends only the secured list.
 
 Moved to its own page, [`firmware_changes.md`](firmware_changes.md). It is a per-version record of
 what each firmware changed: settings, fields, the web UI, and the new Ambiance Accessories Time
-Limit and favourite water time in 3.13.
+Limit and the favourite timer in 3.13, and the 3.13 bug that ends favourites early.
 
 ## Endpoints the hub web UI uses that were not otherwise documented
 

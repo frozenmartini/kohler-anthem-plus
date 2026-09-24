@@ -151,9 +151,7 @@ and held locally on the panel — it is not transmitted.
 **None of this affects the *restore* logic.** The run-time cutoff detector never reads
 `presetOrExperienceId` — it tracks per-zone mask and pause state only, and a real
 `maximumRunTime` cutoff pauses every zone a preset owns in one atomic message, a different shape
-from the staggered manual pattern above. See
-[`valve_reboot_fault.md`](valve_reboot_fault.md#5--fixed-2026-08-15--the-restore-now-replays-the-pre-cutoff-flow)
-for the full reasoning.
+from the staggered manual pattern above.
 
 > ⚠️ **An earlier revision of this paragraph said "None of this affects the integration."
 > That is wrong, and 2026-08-17 disproved it.** The preset's `time` is a *second, independent
