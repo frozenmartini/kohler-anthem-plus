@@ -752,6 +752,13 @@ kinds of line share the file:
   `restore_failed`, `anchor`, `forget` — or `warmup`, whose own vocabulary is tabulated in
   [`gcs/api.md`](gcs/api.md) §3g. The two share event names, which is what `journal` is for.
   On an account with several valves a record also carries `valve`.
+* `journal` is `commands` for the outgoing side, added 2026-09-24: every request to Kohler that
+  is not a GET, recorded in `KohlerClient.async_request` as `command_sent` and
+  `command_result`, paired by `seq`. The result carries `outcome` (`accepted`, `failed`,
+  `cancelled`), `ms`, `error`, and Kohler's in-body `status_code` / `message` when present. The
+  body is recorded without `tenantId`. Before this the file showed only what the devices said.
+  So a command that produced no device reaction left no trace of whether it had been sent, or
+  what Kohler answered. On 2026-09-24 that happened three times.
 
 **The cutoff trail exists because that feature's real failure mode is *silence*.**
 `home-assistant.log` gets a WARNING when the water is restarted, and nothing whatsoever when a

@@ -2538,14 +2538,39 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # with what surrounded it. Bounded by count and trimmed by age on read.
         self._recent_messages: deque = deque(maxlen=WARMUP_CONTEXT_MAX_MESSAGES)
         self._connectivity_events: deque = deque(maxlen=128)
+        # Commands sent before the journals exist — the preset-1 timer sync runs in setup —
+        # held until `async_setup` can write them, like the connectivity events above.
+        self._command_events: deque = deque(maxlen=64)
         self._closing = False
+        # Set just before the journal sinks are closed on unload. `_closing` comes earlier
+        # and must not stop a command's result: see `command_event`.
+        self._journals_closed = False
         self._reauth_requested = False
         self._reseed_task: asyncio.Task | None = None
         self.client.on_connectivity = self._client_connectivity
+        self.client.on_command = self.command_event
 
     # ------------------------------------------------------------------ #
     # Setup / teardown
     # ------------------------------------------------------------------ #
+    def command_event(self, event: str, **fields: Any) -> None:
+        """Every command sent to Kohler, and its outcome, into the `commands` journal.
+
+        **Not gated on `_closing`**, unlike `connectivity_event`. Unload sets `_closing` first
+        and only closes the journals after the stream has stopped, and a command can be in
+        flight across that gap — a switch pressed as the entry reloads. Dropping its
+        `command_result` there would leave a `command_sent` with no outcome, which is the
+        exact ambiguity this journal exists to remove. Once the sinks are closed, records
+        are dropped: a closed sink would otherwise ask to be reopened.
+        """
+        if self.journals is None:
+            if not self._closing:
+                self._command_events.append((event, fields))
+            return
+        if self._journals_closed:
+            return
+        self.journals.note("commands", event, **fields)
+
     def connectivity_event(self, event: str, **fields: Any) -> None:
         """One diagnostic trail, split only by the installed journal sinks."""
         if self._closing:
@@ -2847,6 +2872,9 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         while self._connectivity_events:
             event, fields = self._connectivity_events.popleft()
             self.journals.note("connectivity", event, **fields)
+        while self._command_events:
+            event, fields = self._command_events.popleft()
+            self.journals.note("commands", event, **fields)
         for valve in self.valves:
             valve.journal_baseline()
         self.connectivity_baseline()
@@ -3005,6 +3033,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # stream to ride on, so they are released here. The Report Log is in both lists and
         # is closed twice by design — its `close()` is idempotent. Blocking — off the loop.
         if self.journals is not None:
+            self._journals_closed = True
             await self.hass.async_add_executor_job(self.journals.close)
 
     # ------------------------------------------------------------------ #

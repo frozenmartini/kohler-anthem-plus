@@ -197,6 +197,57 @@ class Customer:
         return summary
 
 
+# Account-level identifiers, kept out of the command record. The device id is recorded on its
+# own, once, as `device_id`.
+_COMMAND_BODY_OMIT = frozenset({"tenantId", "deviceId"})
+_UNUSED_SLOT_WORDS = frozenset({"00000000", "0000000000000000"})
+
+
+def describe_command(
+    method: str, path: str, body: dict[str, Any] | None
+) -> dict[str, Any]:
+    """What a command asked for, compact enough for one journal line.
+
+    `solowritesystem` carries seven secondary-valve slots that are always the unused
+    sentinel; they are dropped, so the record shows only the words that mean something.
+    """
+    described: dict[str, Any] = {"method": method.upper(), "endpoint": path}
+    if not isinstance(body, dict):
+        return described
+    if body.get("deviceId"):
+        described["device_id"] = body["deviceId"]
+    kept: dict[str, Any] = {}
+    for key, value in body.items():
+        if key in _COMMAND_BODY_OMIT:
+            continue
+        if isinstance(value, dict):
+            value = {
+                k: v for k, v in value.items()
+                if not (isinstance(v, str) and v in _UNUSED_SLOT_WORDS)
+            }
+        kept[key] = value
+    if kept:
+        described["body"] = kept
+    return described
+
+
+def _reply_fields(payload: Any) -> dict[str, Any]:
+    """Kohler's in-body verdict, when the reply has one — e.g. `903` "OTA in progress"."""
+    if not isinstance(payload, dict):
+        return {}
+    fields: dict[str, Any] = {}
+    if payload.get("statusCode") is not None:
+        fields["status_code"] = payload["statusCode"]
+    message = payload.get("message")
+    if message:
+        fields["message"] = str(message)[:200]
+    return fields
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
+
+
 class KohlerClient:
     """Authenticated access to the Kohler Konnect cloud API."""
 
@@ -215,6 +266,10 @@ class KohlerClient:
         self._server_retry_until = 0.0
         self._failure_epoch = 0
         self.on_connectivity = None
+        # Called with ("command_sent" | "command_result", **fields) around every request that
+        # is not a GET. See `async_request`.
+        self.on_command = None
+        self._command_seq = 0
 
     @property
     def cloud_available(self) -> bool:
@@ -243,7 +298,84 @@ class KohlerClient:
         """The account id every device call is keyed on."""
         return self._tenant_id or self._auth.tenant_id
 
+    def _command_event(self, event: str, **fields: Any) -> None:
+        if self.on_command is None:
+            return
+        try:
+            self.on_command(event, **fields)
+        except Exception:  # diagnostics must never interrupt a command
+            _LOGGER.debug("Kohler command journal failed", exc_info=True)
+
     async def async_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        allow_retry: bool = True,
+    ) -> Any:
+        """Request once, recording every command — anything but a GET — and its outcome.
+
+        **Why commands are recorded here, and nowhere else.** The MQTT capture shows what the
+        devices said, never what was asked of them. On 2026-09-24 three commands from Home
+        Assistant produced no device reaction at all — a `stopall`, an outlet switch and a
+        `custom_shower` — and the evidence ran out at the same place every time: nothing said
+        whether a request left, or what Kohler answered. Every write in the integration comes
+        through this method, so this is the one place a record cannot be bypassed.
+
+        Two records per command, paired by `seq`: `command_sent` before the request, and
+        `command_result` after it, with the time taken and either `accepted` (and Kohler's
+        in-body `statusCode`, when it sends one) or the error. The account's `tenantId` is
+        dropped from the recorded body. Reads are not recorded here at all, and nor is the MQTT
+        session's own registration POST, which `async_register_mobile_device` sends through
+        the gate directly.
+        """
+        if method.upper() == "GET":
+            return await self._async_gated_request(
+                method, path, json_body=json_body, allow_retry=allow_retry
+            )
+        self._command_seq += 1
+        seq = self._command_seq
+        described = describe_command(method, path, json_body)
+        self._command_event("command_sent", seq=seq, **described)
+        started = time.monotonic()
+        try:
+            result = await self._async_gated_request(
+                method, path, json_body=json_body, allow_retry=allow_retry
+            )
+        except asyncio.CancelledError:
+            self._command_done(seq, described, started, "cancelled")
+            raise
+        except Exception as err:
+            self._command_done(
+                seq, described, started, "failed",
+                reply=getattr(err, "payload", None), error=error_label(err),
+            )
+            raise
+        self._command_done(seq, described, started, "accepted", reply=result)
+        return result
+
+    def _command_done(
+        self, seq: int, described: dict[str, Any], started: float, outcome: str,
+        *, reply: Any = None, error: str | None = None,
+    ) -> None:
+        """The `command_result` record and its log line — one shape for every outcome."""
+        elapsed = _elapsed_ms(started)
+        fields = _reply_fields(reply)
+        if error is not None:
+            fields = {"error": error, **fields}
+        self._command_event(
+            "command_result", seq=seq, endpoint=described["endpoint"],
+            outcome=outcome, ms=elapsed, **fields,
+        )
+        _LOGGER.info(
+            "Kohler command %s %s %s in %d ms%s%s",
+            described["method"], described["endpoint"], outcome, elapsed,
+            f": {error}" if error else "",
+            f" (statusCode {fields['status_code']})" if "status_code" in fields else "",
+        )
+
+    async def _async_gated_request(
         self,
         method: str,
         path: str,
@@ -453,7 +585,11 @@ class KohlerClient:
             "deviceHandle": f"ha_{device_id}",
             "tags": ["FirmwareUpdate"],
         }
-        data = await self.async_request("POST", MOBILE_SETTINGS, json_body=payload)
+        # Straight to the gated request, not `async_request`: this POST is the MQTT session's
+        # own registration, repeated on every connect and reconnect, not a command to a
+        # device. Recorded as one, a flaky connection would bury the real commands in the
+        # `commands` journal. Its failures still reach the connectivity trail through the gate.
+        data = await self._async_gated_request("POST", MOBILE_SETTINGS, json_body=payload)
         settings = (data or {}).get("ioTHubSettings") or {}
         if not settings.get("ioTHub"):
             raise KohlerError("Kohler returned no IoT Hub settings", data)

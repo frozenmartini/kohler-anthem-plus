@@ -583,7 +583,7 @@ attachment says both what arrived and what the integration made of it:
 | A line with… | is | and carries |
 |---|---|---|
 | `topic` | a raw MQTT message, exactly as received, before any decoding | `topic`, `payload` (or `payload_b64`), `qos`, `retain` |
-| `journal` + `event` | one of the integration's own decision records | `journal` is `cutoff` (the run-time cutoff detector: every zone start and stop, every close it judged, the verdict and why) or `warmup` (every warm-up mode change, who wrote it, and what Auto-Restore did about it) |
+| `journal` + `event` | one of the integration's own decision records | `journal` is `cutoff` (the run-time cutoff detector: every zone start and stop, every close it judged, the verdict and why), `warmup` (every warm-up mode change, who wrote it, and what Auto-Restore did about it), `connectivity` (cloud and MQTT failures, retries and recovery) or `commands` (every command sent to Kohler and Kohler's answer — so a button that "did nothing" shows whether the command left, and what came back) |
 
 The decision records are written whether or not Endless Shower and Warmup Auto-Restore are
 on — the switches decide whether the integration *acts*, not whether it *records* — so a
