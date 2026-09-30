@@ -540,20 +540,19 @@ Organised into three groups **A / B / C**, max **12 bulbs** total.
 
 ### 5.1 Supported bulbs (the real blocker)
 
-Kohler lists **Sengled** Zigbee bulbs as supported — the **Sengled Element /
-"ZigBee HA"** series (model numbers starting with `E`, e.g. `E11-*`, `E12-*`,
-`E1x-*`). These are Zigbee HA 1.2 / Zigbee 3.0 bulbs that **join with the default
-Trust Center link key — no per-bulb install code**.
+Kohler names **Sengled** as the lighting brand ("Sengled smart light control") but
+publishes **no model list**. Which Sengled models work, and whether their QR labels
+carry an install code (`$I`), is **unknown** until a real Sengled bulb is tried.
 
 - **Sengled has wound down as a company, but the bulbs are still sold** (Home
   Depot, Amazon, secondary market). A defunct manufacturer doesn't brick already-
-  made Zigbee bulbs — they still join fine. Sourcing a genuine Sengled Element
-  bulb is the most reliable path.
+  made Zigbee bulbs — they still join fine. Sourcing a genuine Sengled bulb is
+  the most reliable path.
 - **The web UI contains NO brand/manufacturer/model whitelist** (grepped the
   whole bundle — 0 references to `sengled`/`manufacturercode`/`modelid`). The only
   gate in the browser is the QR `$I` check (below). Any brand-locking, if it
   exists at all, lives in the **coordinator firmware**, not the web app — so
-  another default-link-key Zigbee HA/3.0 bulb *might* pair, but that's untested.
+  another brand's Zigbee bulb *might* pair, but that's untested.
 
 ### 5.2 Pairing state machine (from the bundle)
 
@@ -563,7 +562,6 @@ each decoded string:
 
 - value **contains `$I`** → **secured** install-code bulb → `detectedBulbs[]`
 - value **without `$I`** → **unsecured** (default link key) bulb → `unscuredBulbs[]`
-  ← *this is the Sengled path*
 
 The batch is **mutually exclusive**: queuing unsecured bulbs clears the secured
 list (`unscuredBulbs.length>0 ⇒ detectedBulbs=[]`), and if the network's current
@@ -608,16 +606,16 @@ Then:
   `get_zigbee_status:"true"`. (Toggle via `toggle_zigbee`.)
 - `get_connected_light_count: {"devices":0}`, `connected_dev_info.pairedlights: []`
   → nothing joined yet; coordinator (lightcard) is present on channel 11.
-- Network mode is `"secured"` — a Sengled (unsecured/default-link-key) bulb must
-  go through the **unsecured** QR path (§5.2), i.e. its QR must decode to a value
-  **without** `$I` — **but that path is bugged (§5.6)**.
+- Network mode is `"secured"`. A bulb whose QR has **no** `$I` goes through the
+  **unsecured** QR path (§5.2) — **and that path is bugged (§5.6)**. Which path a
+  Sengled bulb takes is unknown until one is tried.
 
 **"Secured" cannot be spoofed.** Secured join is a Zigbee **install-code**
 handshake: the QR carries a per-bulb factory secret the coordinator uses to derive
 a unique encrypted link key with *that* bulb. Feeding a fake/foreign install code
-makes the key derivation mismatch → join fails. Default-link-key bulbs (Sengled
-Element, most generic Zigbee) have **no** install code, so they can only use the
-unsecured path — there's nothing to present as "secure."
+makes the key derivation mismatch → join fails. Default-link-key bulbs (most
+generic Zigbee) have **no** install code, so they can only use the unsecured path —
+there's nothing to present as "secure."
 - **Open unknowns:** whether the coordinator firmware filters by manufacturer;
   whether an arbitrary non-`$I` QR is accepted or must encode the bulb's own
   EUI64/MAC; whether the "secured" network will admit an unsecured bulb without

@@ -248,8 +248,7 @@ room for:
 
 - **Coordinating two valve bodies** as one system — a product capability; *this integration
   is built for a single valve*, see [Known limitations](#known-limitations)
-- **Zigbee hub for lighting** — the radio is there and Kohler lists Sengled Element bulbs as
-  supported, but **nobody has got lighting working on this hardware yet**; see
+- **Zigbee hub for lighting** — the radio is there and Kohler names Sengled as its lighting brand, but **nobody has got lighting working on this hardware yet**; see
   [Known limitations](#known-limitations)
 - **Music**, which needs a separate **Kohler amplifier, K-30319** — it is not built into the
   controller
@@ -946,8 +945,8 @@ Konnect app.
   single-valve system and does not handle a second. The protocol side is already worked out —
   see [`architecture.md`](architecture.md) on `parts.valve1` / `parts.valve2` — so this is
   scope, not a wall. Open an issue if you have a two-valve system.
-* **Lighting is unproven.** Anthem+ has a Zigbee radio and Kohler lists Sengled Element bulbs
-  as supported. Sengled has wound down as a company, though the bulbs are still sold — the
+* **Lighting is unproven.** Anthem+ has a Zigbee radio and Kohler names Sengled as its lighting
+  brand, without listing any models. Sengled has wound down as a company, though the bulbs are still sold — the
   real gap is that no Sengled bulb has ever been tried here. The one attempt used Philips Hue
   and did not pair. See [`hub/lighting.md`](hub/lighting.md).
 * **Anthem Plus firmware 3.13 ends favourites early.** A Kohler bug: the controller drops a

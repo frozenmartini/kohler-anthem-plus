@@ -207,9 +207,9 @@ Worth stating plainly, because it is the intuitive explanation and it does not h
   on/off `0x0006`, level `0x0008`, colour temp `0x0300`. The only Philips-specific item is
   an **opt-in, off-by-default** option Z2M describes as using "a Philips-specific protocol
   *instead of* standard Zigbee commands".
-- **Sengled and Hue are in the same security class.** Kohler's only documented bulb family,
-  **Sengled Element**, has **no install code** — it is a default-link-key bulb, exactly like
-  Hue. An install-code-only coordinator would reject Kohler's own supported hardware.
+- **Kohler names Sengled but no model**, and whether Sengled bulbs carry an install code is
+  unknown. If they do not, they are default-link-key bulbs like Hue, and an install-code-only
+  coordinator would reject Kohler's own supported brand. That is untested.
 - **Coordinator silicon is irrelevant.** Whatever chip the lighting card uses (the API
   exposes no EUI64, module id or vendor — only `zigbee.firmware: "1.31"` and node name
   `gcs_zigbee`), Zigbee certification exists so certified devices interoperate. What gates a
@@ -220,11 +220,10 @@ Worth stating plainly, because it is the intuitive explanation and it does not h
 **manufacturer/model whitelist in Kohler's firmware** — not the protocol, not the profile,
 not the silicon.
 
-**A corollary worth noting.** A Sengled QR decodes *without* `$I`, so it lands in
-`unscuredBulbs` and hits the §3a bug — meaning **on fw 2.88 Kohler's own supported bulb
-almost certainly cannot be added through the web UI either.** If that is right, the
-unsecured path is broken for everyone on this firmware and this was never Hue-specific.
-Untested — it needs a Sengled.
+**A possible corollary.** *If* a Sengled QR decodes without `$I`, it lands in
+`unscuredBulbs` and hits the §3a bug — so **on fw 2.88 Kohler's own supported brand could
+not be added through the web UI either**, and the unsecured path would be broken for
+everyone on this firmware. Untested — it needs a Sengled bulb in hand.
 
 ---
 
@@ -267,7 +266,7 @@ to progressing further.
 
 | Test | Cost | Answers |
 |---|---|---|
-| **A genuine Sengled Element bulb** (E11/E12 series) | ~$10–15 | *Whether local pairing can ever work.* Joins → firmware whitelist, and Hue is simply out. Fails too → the pairing path is broken/gated on fw 2.88 and no bulb will join locally |
+| **A genuine Sengled bulb** (Kohler names no model) | ~$10–15 | *Whether local pairing can ever work.* Joins → firmware whitelist, and Hue is simply out. Fails too → the pairing path is broken/gated on fw 2.88 and no bulb will join locally |
 | **Zigbee sniffer on channel 11** (spare CC2531/CC2652 + Wireshark) | ~$10–20 | *Why.* Does the hub's beacon advertise permit-join after `scan_init` (stage 1)? Does the bulb send an association request and does the hub ACK it (stage 2)? Does a transport-key follow (stage 3)? Also reveals the coordinator's EUI64, hence its module vendor |
 
 The Sengled is the cheaper and more directly useful of the two. **Note the sniffer must be a
@@ -342,7 +341,7 @@ warning — and remember `toggle_zigbee` is a *toggle*, not a set.
 
 - **One hub, one firmware (2.88), one bulb, one installation.** Nothing here has been
   reproduced on other hardware or other firmware.
-- **Only Philips Hue was tested.** No Sengled — the officially supported family — was ever
+- **Only Philips Hue was tested.** No Sengled — the brand Kohler names — was ever
   tried, so the whitelist hypothesis in §4 is untested in both directions.
 - **"Firmware guarded" is a hypothesis, not a finding.** It fits the evidence and the owner
   reports no known case of anyone adding third-party lighting to this product, but §6 means
