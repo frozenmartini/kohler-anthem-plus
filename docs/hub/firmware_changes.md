@@ -205,3 +205,7 @@ controller's own shower state still shows it running.
   `valvecontrol` OFF (the controller's default-shower switch), sent about a minute later, stopped
   it at once. The Home Assistant log has no error for it. Whether Kohler's cloud accepted the
   `stopall` is not established, and this is one occurrence so far.
+  **Retested 2026-09-30: it worked.** Kohler's cloud accepted `stopall` in 0.6 s, the hub
+  reported both zones off a second later, and the water stopped. That was with the valve itself
+  off Kohler's cloud, so the hub stopped it over its wired link. The 09-24 failure has not
+  recurred.

@@ -964,22 +964,23 @@ Konnect app.
   command during the warm-up hijacks it onto the outlets you wrote, and one after the warm-up's
   pause ends the session — so send everything in one command: the `custom_shower` action, or a
   single `send_valve_hex` word. The failure mode is water off, never water on.
-* **One installation tested.** See below.
+* **Tested on specific firmware.** See below.
 * **The API is undocumented** and Kohler can change it without notice.
 
 ## Tested against
 
-**Three installations.** The author's — a single K-28212, 6 outlets, 3 + 3 across two zones,
-plus an Anthem Plus controller on firmware 2.88. A second six-outlet valve. And an account
-running two three-outlet valves, which is where multi-valve support was built and run.
+| Device | Firmware |
+|---|---|
+| Anthem Plus controller | 3.13, and 2.88 before it |
+| Anthem valve | 00.74, valve body 10 |
 
-The protocol writeup in [`docs/`](./) is derived from and verified against the author's system,
-with the `gcs-usage` contract verified independently on the two-valve account.
+A Kohler firmware update can change behaviour, and 3.13 did. What changed is in
+[`hub/firmware_changes.md`](hub/firmware_changes.md).
 
-Other models and configurations are supported on the basis of what the protocol says, not on
-the basis of anyone having run them. If you have different hardware, reports are genuinely
-useful — particularly from a valve with no controller in front of it, or from an account with
-more than one controller, which nobody has run.
+The integration has worked well for multiple users so far. If you hit an error, please
+[open an issue](https://github.com/frozenmartini/kohler-anthem-plus/issues) and let us know —
+turning on the [Report Log switch](#the-report-log-switch) first makes it much easier to
+diagnose.
 
 ## Documentation
 
