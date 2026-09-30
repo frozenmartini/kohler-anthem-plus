@@ -173,7 +173,29 @@ from after it.
    single zone-2 outlet, every setting from 80 % down gives the same flow.
 7. **`atFlow` and the measured-flow byte stay zero** with flow control on — now tested, still
    never populated.
-8. **Warm-up is not throttled**: warm-up outlets open at `0xC8` (200) with flow control on.
+8. **Warm-up takes the byte of whatever started it, not a fixed `0xC8` (200).** Three warm-ups ran
+   with flow control on. The panel's warm-up (09-23 16:21Z) and one started by a Home Assistant
+   write of `0xC8` (09-25 01:55Z) ran at `0xC8` (200). One on 09-24 at 23:30Z ran every outlet at
+   the floor, `0x14` (20), for 42 s. Its sender was not recorded. It fits the valve's own warm-up
+   command, which carries no flow value, so the valve warms at its resting byte.
+9. **Every outlet has its own ceiling, and a set of open outlets adds them up.** Confirmed in the
+   09-23 and 09-25 captures, across almost every combination:
+   - zone 1: outlet 1 15, outlet 2 19, outlet 3 29;
+   - zone 2: outlet 1 25, outlet 2 26, outlet 3 109.
+
+   The two under the floor run at `0x14` (20) when alone, and show only in the pairs: zone 1
+   1+2 `0x22` (34), 1+3 `0x2C` (44), 2+3 `0x30` (48). **Zone 1's calibration list runs in the
+   reverse order of the valve's outlets:** valve outlet 1 is the 0.99 gpm port, and outlet 3 alone
+   read `0x1D` (29), its 1.92 gpm.
+10. **An outlet press on the panel keeps the knob's percentage** and applies it to the new set's
+    ceiling. At the default knob of 100 %, every press lands on the new set's full ceiling.
+11. **The touchscreen never shows a flow percentage** (owner). Its "Max" is 100 % of the current
+    ceiling, and its "Min" is the lowest setting.
+12. **Two flow-control switches, and only the HUB's was on.** The HUB's is `flowcontrol` in the
+    local `get_valve_settings` (PIN only). The valve's own is `setting.flowControl` in the cloud
+    `gcs-state/gcsadvancestate/{id}`. That read `"Disabled"` in every saved copy, including after
+    the HUB's switch was turned on. So everything above is HUB flow control. **Valve flow control
+    has not been tested on 3.13.**
 
 *Inference, not measured:* 2.88's bug fits a unit error — the calibrated flow sent on the
 `flowSetpoint` scale (byte ÷ 4) where the byte scale was expected. ×4 is exactly the gap, and the

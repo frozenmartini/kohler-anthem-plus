@@ -14,7 +14,8 @@ update itself. Flow control on 3.13 has its own section in
   fixes the flow-control bug that made 2.88 unusable with flow control on.
 - **Kohler's cloud can stay stuck on "OTA in progress" after the update finishes.** Every HUB
   command is then refused with status `903`, including the default shower switch. A power cycle
-  of both devices did not clear it within the hour.
+  of both devices did not clear it. **Removing the hub from the Konnect app and adding it again
+  did.**
 - **The firmware download address is never visible to the owner.** Only the hub receives it.
 - **Several hub web-UI buttons do nothing**, on both firmwares. See the table below.
 
@@ -92,6 +93,12 @@ showed the firmware as up to date. Power-cycling the valve and the controller di
 It is a stale flag in Kohler's backend: only HUB command endpoints are refused, so anything that
 drives the GCS valve directly — including this integration's Endless Shower restore — kept
 working.
+
+**What cleared it: removing the hub from the Konnect app and adding it again.** Waiting did not,
+and neither did the power cycle. The hub kept its `sysid` and `deviceid` across the re-add, so
+the integration needed no re-setup. HUB commands from Home Assistant have been accepted since.
+If it happens after a future update, re-add the hub rather than waiting it out. This has been
+seen once.
 
 ## The hub web UI's buttons that do nothing
 
