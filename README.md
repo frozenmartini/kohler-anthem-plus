@@ -151,7 +151,7 @@ The connection stays open and waits.</li>
 
 <hr>
 
-<h3 id="custom-shower">Custom shower service</h3>
+<h3 id="custom-shower">Custom shower service*</h3>
 
 <p>Create a custom shower action for your automations. Choose the outlets and the temperatures you
 want, and the whole shower reaches the valve as one command.</p>
@@ -173,6 +173,8 @@ Your shower will no longer pause and wait for you to resume.</p>
 </td>
 </tr>
 </table>
+
+<p><b>*Anthem only</b></p>
 
 <hr>
 
