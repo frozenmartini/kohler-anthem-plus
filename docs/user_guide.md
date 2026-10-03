@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/HACS-custom-41BDF5" alt="HACS: custom repository"></a>
-  <img src="https://img.shields.io/badge/Home%20Assistant-2024.2%2B-41BDF5" alt="Home Assistant 2024.2 or later">
+  <img src="https://img.shields.io/badge/Home%20Assistant-2024.4%2B-41BDF5" alt="Home Assistant 2024.4 or later">
   <img src="https://img.shields.io/badge/source%20code-MIT-green" alt="Source code: MIT">
 </p>
 
@@ -606,7 +606,7 @@ move files you want to keep first.
 
 ## Requirements
 
-* Home Assistant **2024.2** or later
+* Home Assistant **2024.4** or later
 * A Kohler Konnect account, with the shower already set up in the Konnect app
 * **Internet access.** Control is cloud-only for both products. If Kohler's cloud is
   unreachable, nothing here can turn the shower on or off.
