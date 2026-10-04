@@ -402,10 +402,12 @@ stay closed, to stop its sweep confounding the read. Zone 2's sweep **is** the m
 experiment was structurally incapable of observing it and could only eliminate the two wrong
 hypotheses. It did that decisively; the mechanism came from simulation afterwards.
 
-### 11a. The test still outstanding
+### 11a. The test not run (not planned, 2026-10-04)
 
-The disarm has been observed only with zone 2 timing out **while flowing**. To confirm §5a's
-condition directly rather than by simulation:
+The disarm has been observed only with zone 2 timing out **while flowing**. This test would
+confirm §5a's condition directly rather than by simulation. It is **not planned**: it needs
+someone at the shower, and the hub has moved to firmware 3.13 since, so a result would no
+longer speak for the firmware these sessions observed.
 
 > Open zone 2 and let it run. Open zone 1 a few minutes later. Before zone 2's 15 minutes are
 > up, **stop zone 2 by hand.** Then watch whether zone 1 is still cut at its own 15 minutes.
@@ -450,14 +452,16 @@ as a contradiction, not folded into the model.
 
 ## 12. Open
 
-0. ⭐ **§11b's contradiction.** A zone-2 sweep did not disarm zone 1 on 2026-08-19 evening,
-   and a 64.4 s hand-off gap did not re-anchor a controller clock that an 18.0 s gap did.
-   Highest-value open item — it bears directly on §5.
+0. **§11b's contradiction: recorded, not pursued (2026-10-04).** A zone-2 sweep did not
+   disarm zone 1 on 2026-08-19 evening, and a 64.4 s hand-off gap did not re-anchor a
+   controller clock that an 18.0 s gap did. It still bears on §5, and stays here so the
+   rule is never read as settled.
 1. **What else arms a timer.** Flow starts do; a **setpoint change** apparently does too — the
    14:58:15.743 sweep traces back 900.32 s to the owner's touchscreen temperature change at
    14:43:15.423, with no zone starting then. `sweep_sim.py` does not model this, and it is the
    one controller-driven stop the model cannot produce.
-2. **§5a's condition, confirmed only by simulation.** The direct test is §11a.
+2. **§5a's condition, confirmed only by simulation.** The direct test, §11a, is not
+   planned.
 3. ~~**§8's warning bug.** Cheap fix, not done.~~ **Done in `1f19b33` / `4aa2fc5`** — see
    §8a. What is still open is *evidence*: the fix has never met a real controller cutoff.
 4. **The session-end delay is not a constant** — six cases at ~120 s, one at 40.1 s (§6a).
