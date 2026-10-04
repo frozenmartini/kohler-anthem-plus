@@ -491,5 +491,7 @@ class KohlerAuth:
             if tokens is not None and not tokens.expired:
                 return tokens.access_token
             await self.async_refresh()
-            assert self._tokens is not None
+            # Not an assert: ``python -O`` strips those, and this must fail loudly either way.
+            if self._tokens is None:
+                raise AuthError("Kohler returned no token from the refresh")
             return self._tokens.access_token

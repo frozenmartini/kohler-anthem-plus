@@ -42,6 +42,7 @@ from .const import (
     SKU_HUB,
     STATUS_DEVICE_OFFLINE,
     STATUS_DEVICE_RUNNING,
+    STATUS_OTA_IN_PROGRESS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,6 +83,15 @@ class DeviceRunning(KohlerError):
     Editing a HUB favourite requires the system to be stopped first. Activating one is
     allowed at any time, which is why the practical pattern is to pre-create a favourite
     per state and switch by activation rather than editing at runtime.
+    """
+
+
+class OtaInProgress(KohlerError):
+    """Kohler's cloud says a firmware update is in progress (statusCode 903).
+
+    Every HUB command is refused while it does, and the flag has been seen to outlast a
+    finished update by hours (``docs/hub/firmware.md``). Waiting and power cycles didn't
+    clear it; removing the hub from the Konnect app and adding it again did.
     """
 
 
@@ -534,6 +544,14 @@ class KohlerClient:
                 "The system is running, so this change was rejected. Stop it first "
                 "(stopall), then retry.",
                 payload,
+            )
+        if inner == STATUS_OTA_IN_PROGRESS:
+            raise OtaInProgress(
+                "Kohler's cloud says the Anthem Plus is updating its firmware, so it refuses "
+                "Anthem Plus commands. If the update has finished, remove the Anthem Plus "
+                "in the Konnect app and add it again.",
+                payload,
+                status,
             )
         if status >= 400:
             detail = payload if isinstance(payload, str) else repr(payload)

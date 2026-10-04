@@ -297,9 +297,8 @@ fall mid-leg against a 60-minute `maximumRunTime`, as this session shows.
 The warm-up mask is **configuration, not firmware behaviour** — and it is readable, which
 means a HUB-commanded shower is predictable in advance rather than only in hindsight.
 
-Read with `/homeassistant/scripts/kohler-work/hub_local_read.py` — GET-only by construction,
-with `req_update_command`, `set_hub_datetime` and `factory_reset` deliberately off its
-allow-list.
+Read with a GET-only script kept outside this repository, with `req_update_command`,
+`set_hub_datetime` and `factory_reset` deliberately off its allow-list.
 
 ### Two side findings from the same read
 

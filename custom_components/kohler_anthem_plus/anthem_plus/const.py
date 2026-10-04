@@ -128,6 +128,9 @@ EXPERIENCE_ENDPOINTS = {
 STATUS_DEVICE_OFFLINE = 900
 # Editing a favourite while the system is running is rejected. Activating one is not.
 STATUS_DEVICE_RUNNING = 902
+# "OTA in progress": every HUB command refused. Seen stuck for hours after a finished hub
+# firmware update (docs/hub/firmware.md); the GCS valve's own commands still work.
+STATUS_OTA_IN_PROGRESS = 903
 
 # ---------------------------------------------------------------------------
 # GCS warmup modes

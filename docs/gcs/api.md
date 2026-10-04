@@ -321,6 +321,12 @@ The per-valve fields mirror the MQTT status word exactly — `atFlow`, `atTemp`,
 `errorCode`, `pauseFlag`, per-outlet booleans, and both setpoints. This is what seeds entity
 state at startup, since MQTT says nothing until the shower next changes.
 
+**`gcs-state` carries `connectionState` but no `lastConnected`:** no capture of it has ever
+shown one. The valve's `lastConnected` is in **`gcsadvancestate`**, a top-level sibling of
+`connectionState` there, in Unix seconds (`1790152670` = 2026-09-23 08:37:50Z in the fw-2.88
+snapshot). The controller's `hub-state` has the same pair. The two endpoints are both keyed
+by the valve's own device id, so read `gcsadvancestate` when a "last seen" time is wanted.
+
 ### `gcs-configuration` — null on a HUB-attached valve
 
 Every structural field comes back `null`: `zoneone`, `zonetwo`, `parts`, `valve1Settings`,
@@ -2559,11 +2565,12 @@ Five choices worth stating, because each rules out a plausible alternative:
 If every attempt still comes back empty the mode stays `None` and the integration logs
 `WARMUP_MODE_STILL_UNKNOWN` at WARNING — it says so rather than inventing a value.
 
-> **Compatibility.** `hacs.json` promises **2024.2** or later, so the task API was checked at
-> both ends: in **2024.2.0** `ConfigEntry.async_create_background_task(hass, target, name)` is
-> already a `@callback def`, `HomeAssistant.async_create_background_task` already documented
+> **Compatibility.** `hacs.json` promises **2024.4** or later. The task API was checked at
+> both ends, the low one older still: in **2024.2.0**
+> `ConfigEntry.async_create_background_task(hass, target, name)` is already a
+> `@callback def`, `HomeAssistant.async_create_background_task` already documented
 > *"will not block startup"*, and `async_block_till_done` already awaited `_tasks` only — so
-> the walk does not delay startup on the oldest release we claim. **2026.9.2** is the same
+> the walk does not delay startup even below the oldest release we claim. **2026.9.2** is the same
 > call plus an `eager_start` default we do not pass. ⚠️ Home Assistant's `dev` branch has made
 > the method `async def`; when that reaches a release the call must be awaited and
 > `_schedule_warmup_reread` must stop being a `@callback`, or it binds a coroutine instead of

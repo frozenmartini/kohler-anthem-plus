@@ -908,14 +908,15 @@ class Valve:
         would otherwise stack a six-minute walk per reconnect, all reading the same field.
 
         **Checked against the whole supported range, 2026-09-15.** `hacs.json` and the README
-        promise **2024.2** or later, so "it works on this box" is not the test:
+        promise **2024.4** or later (2024.2 when this was checked), so "it works on this box"
+        is not the test:
 
-        * **2024.2.0** (the floor) — `ConfigEntry.async_create_background_task(hass, target,
+        * **2024.2.0** (the floor then) — `ConfigEntry.async_create_background_task(hass, target,
           name)`, a `@callback def`. `HomeAssistant.async_create_background_task` already said
           *"will not block startup ... If you are using this in your integration, use the
           create task methods on the config entry instead"*, and `async_block_till_done`
           already awaited only `_tasks`, never `_background_tasks`. So the six-minute walk
-          does not hold up startup on the oldest release we claim.
+          does not hold up startup even below the oldest release we claim now.
         * **2026.9.2** (running here) — same `@callback def`, plus an `eager_start` default we
           do not pass.
 

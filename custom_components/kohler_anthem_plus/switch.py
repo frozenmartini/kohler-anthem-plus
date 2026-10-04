@@ -28,7 +28,7 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from homeassistant.helpers.entity import EntityCategory
@@ -51,6 +51,7 @@ from .coordinator import (
     describe_duration,
 )
 from .entity import KohlerControllerEntity, KohlerValveEntity
+from .select import OptimisticOptionMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -89,7 +90,46 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class ShowerSwitch(KohlerValveEntity, SwitchEntity):
+class OptimisticSwitchMixin(OptimisticOptionMixin):
+    """The dropdowns' hold (``select.OptimisticOptionMixin``), for on and off.
+
+    Until 2026-10-04 these four switches cleared their optimistic position on *any*
+    coordinator update. This coordinator pushes one for every message the system sends, so
+    a message about something else, or from the other device, dropped the new position
+    before the device had confirmed it, and the switch flicked back for a moment. The
+    dropdowns had the same fault, fixed 2026-08-21. Now the position holds until the device
+    reports it, or ``OPTIMISTIC_GRACE_SECONDS`` passes. A subclass supplies
+    ``_device_is_on``.
+    """
+
+    @property
+    def _device_is_on(self) -> bool | None:
+        """What the device itself says, ignoring a position not yet confirmed."""
+        raise NotImplementedError
+
+    @property
+    def _device_option(self) -> bool | None:  # type: ignore[override]
+        return self._device_is_on
+
+    @property
+    def is_on(self) -> bool | None:
+        if self._optimistic is not None:
+            return self._optimistic
+        return self._device_is_on
+
+    async def _async_hold(self, target: bool, action) -> None:
+        """Show ``target`` at once, run ``action``, and hold it until the device agrees."""
+        self._set_optimistic(target)
+        try:
+            await action
+        except Exception:
+            # The command failed, so stop showing a position the device never reached.
+            self._clear_optimistic()
+            raise
+        self._arm_optimistic_expiry()
+
+
+class ShowerSwitch(OptimisticSwitchMixin, KohlerValveEntity, SwitchEntity):
     """Whole-shower stop, as ``switch.anthem_valve_shower``.
 
     **Off stops the system**, sending mask byte ``0x00`` on both zones while each zone keeps
@@ -117,13 +157,10 @@ class ShowerSwitch(KohlerValveEntity, SwitchEntity):
     def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve) -> None:
         super().__init__(coordinator, valve)
         self._attr_unique_id = f"{self._device_id}_shower"
-        self._optimistic: bool | None = None
 
     @property
-    def is_on(self) -> bool | None:
+    def _device_is_on(self) -> bool | None:
         """True while water is actually flowing from any outlet, in either zone."""
-        if self._optimistic is not None:
-            return self._optimistic
         state = self._state
         if state is None or state.valve1 is None:
             return None
@@ -136,11 +173,6 @@ class ShowerSwitch(KohlerValveEntity, SwitchEntity):
             return {}
         return {"paused": state.is_paused}
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        self._optimistic = None
-        super()._handle_coordinator_update()
-
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._async_command(True)
 
@@ -149,18 +181,12 @@ class ShowerSwitch(KohlerValveEntity, SwitchEntity):
 
     async def _async_command(self, target: bool) -> None:
         """Start the preset, or stop with mask 0x00. Optimistic, like the outlet switches."""
-        self._optimistic = target
-        self.async_write_ha_state()
-        try:
-            if target:
-                await self._valve.async_activate_preset(SHOWER_ON_PRESET_ID)
-            else:
-                await self._valve.async_stop_shower()
-        except Exception:
-            # The command failed, so stop showing a position the valve never reached.
-            self._optimistic = None
-            self.async_write_ha_state()
-            raise
+        await self._async_hold(
+            target,
+            self._valve.async_activate_preset(SHOWER_ON_PRESET_ID)
+            if target
+            else self._valve.async_stop_shower(),
+        )
 
 
 class EndlessShowerSwitch(KohlerValveEntity, SwitchEntity):
@@ -375,7 +401,7 @@ class WarmupAutoRestoreSwitch(KohlerValveEntity, SwitchEntity):
         self.async_write_ha_state()
 
 
-class ZoneOutletSwitch(KohlerValveEntity, SwitchEntity):
+class ZoneOutletSwitch(OptimisticSwitchMixin, KohlerValveEntity, SwitchEntity):
     """One outlet within one zone, readable and controllable.
 
     Entity id is ``switch.anthem_valve_zone_<z>_outlet_<n>``: Home Assistant composes it
@@ -396,14 +422,9 @@ class ZoneOutletSwitch(KohlerValveEntity, SwitchEntity):
         self._outlet = outlet
         self._attr_name = f"Zone {zone} Outlet {outlet}"
         self._attr_unique_id = f"{self._device_id}_zone_{zone}_outlet_{outlet}"
-        # Holds the requested position until the valve reports back. None means "no
-        # pending command — show what the valve says".
-        self._optimistic: bool | None = None
 
     @property
-    def is_on(self) -> bool | None:
-        if self._optimistic is not None:
-            return self._optimistic
+    def _device_is_on(self) -> bool | None:
         state = self._state
         if state is None or state.zone_word(self._zone) is None:
             return None
@@ -422,11 +443,6 @@ class ZoneOutletSwitch(KohlerValveEntity, SwitchEntity):
         assigned = state.zone_outlets(self._zone, flowing=False)
         return {"assigned": assigned[self._outlet - 1]}
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Real state has arrived, so the optimistic guess is no longer needed."""
-        self._optimistic = None
-        super()._handle_coordinator_update()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._async_set(True)
@@ -435,20 +451,12 @@ class ZoneOutletSwitch(KohlerValveEntity, SwitchEntity):
         await self._async_set(False)
 
     async def _async_set(self, target: bool) -> None:
-        self._optimistic = target
-        self.async_write_ha_state()
-        try:
-            await self._valve.async_set_zone_outlet(
-                self._zone, self._outlet, target
-            )
-        except Exception:
-            # The command failed, so stop showing the position we never reached.
-            self._optimistic = None
-            self.async_write_ha_state()
-            raise
+        await self._async_hold(
+            target, self._valve.async_set_zone_outlet(self._zone, self._outlet, target)
+        )
 
 
-class HubShowerSwitch(KohlerControllerEntity, SwitchEntity):
+class HubShowerSwitch(OptimisticSwitchMixin, KohlerControllerEntity, SwitchEntity):
     """The controller's own shower, via ``valvecontrol {valveOnOff}``.
 
     **The only bare on/off in the whole system.** It works because the controller stores its
@@ -487,18 +495,10 @@ class HubShowerSwitch(KohlerControllerEntity, SwitchEntity):
     ) -> None:
         super().__init__(coordinator, controller)
         self._attr_unique_id = f"{self._device_id}_shower"
-        self._optimistic: bool | None = None
 
     @property
-    def is_on(self) -> bool | None:
-        if self._optimistic is not None:
-            return self._optimistic
+    def _device_is_on(self) -> bool | None:
         return self._controller.water_is_running
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        self._optimistic = None
-        super()._handle_coordinator_update()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._async_set(True)
@@ -507,17 +507,12 @@ class HubShowerSwitch(KohlerControllerEntity, SwitchEntity):
         await self._async_set(False)
 
     async def _async_set(self, target: bool) -> None:
-        self._optimistic = target
-        self.async_write_ha_state()
-        try:
-            await self.coordinator.async_set_hub_shower(self._controller, target)
-        except Exception:
-            self._optimistic = None
-            self.async_write_ha_state()
-            raise
+        await self._async_hold(
+            target, self.coordinator.async_set_hub_shower(self._controller, target)
+        )
 
 
-class HubSystemSwitch(KohlerControllerEntity, SwitchEntity):
+class HubSystemSwitch(OptimisticSwitchMixin, KohlerControllerEntity, SwitchEntity):
     """Is anything running **that the controller knows about**, and the one control that
     stops all of it.
 
@@ -550,7 +545,6 @@ class HubSystemSwitch(KohlerControllerEntity, SwitchEntity):
     ) -> None:
         super().__init__(coordinator, controller)
         self._attr_unique_id = f"{self._device_id}_system"
-        self._optimistic: bool | None = None
 
     @property
     def _subsystems(self) -> dict[str, bool | None]:
@@ -568,9 +562,7 @@ class HubSystemSwitch(KohlerControllerEntity, SwitchEntity):
         }
 
     @property
-    def is_on(self) -> bool | None:
-        if self._optimistic is not None:
-            return self._optimistic
+    def _device_is_on(self) -> bool | None:
         subsystems = self._subsystems
         if not subsystems:
             return None
@@ -586,11 +578,6 @@ class HubSystemSwitch(KohlerControllerEntity, SwitchEntity):
         """
         return dict(self._subsystems)
 
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        self._optimistic = None
-        super()._handle_coordinator_update()
-
     async def async_turn_on(self, **kwargs: Any) -> None:
         # Water only — see the class docstring on why "on" cannot mean everything.
         await self._async_set(
@@ -601,14 +588,7 @@ class HubSystemSwitch(KohlerControllerEntity, SwitchEntity):
         await self._async_set(False, self.coordinator.async_stop_hub(self._controller))
 
     async def _async_set(self, target: bool, action) -> None:
-        self._optimistic = target
-        self.async_write_ha_state()
-        try:
-            await action
-        except Exception:
-            self._optimistic = None
-            self.async_write_ha_state()
-            raise
+        await self._async_hold(target, action)
 
 
 class _ReportLogSwitch(SwitchEntity):

@@ -232,9 +232,8 @@ Live response, 2026-08-18 (this install):
 settle to one outlet, the temperature, the flow, and the 900.557 s cut — follows from these
 fields. Verified against the capture, field by field.
 
-Read it with `/homeassistant/scripts/kohler-work/hub_local_read.py`: GET-only by construction,
-takes the PIN from `/root/kohler_creds.json` under a `pin` key (alongside the cloud credentials
-`fresh_token.sh` uses, which ignores the extra key), and prints neither the PIN nor the JWT.
+It was read with a GET-only script kept outside this repository, which took the PIN from a
+local credentials file and printed neither the PIN nor the JWT.
 
 ### Endpoints the bundle exposes that this document did not list
 
@@ -281,7 +280,7 @@ activity.
 (`get_valve_settings.warmupmode` read `"on"` while two probe logins pushed the disable). When
 this section was first written, the 08-19 06:34:31Z "unexplained" disable sat between these
 very two documented logins. Full story: [`../gcs/api.md`](../gcs/api.md) §3h. **Any PIN login
-here — including `hub_local_read.py` — will disable the valve's warmup**; the integration's
+here — including a read-only script's — will disable the valve's warmup**; the integration's
 auto-restore puts it back ~60 s later if enabled.
 
 ---

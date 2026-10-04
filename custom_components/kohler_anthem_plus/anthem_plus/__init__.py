@@ -35,6 +35,7 @@ from .client import (
     DeviceRunning,
     KohlerClient,
     KohlerError,
+    OtaInProgress,
 )
 from .const import (
     MSG_GCS_SOLO_STATUS,
@@ -105,6 +106,7 @@ __all__ = [
     "Device",
     "DeviceOffline",
     "DeviceRunning",
+    "OtaInProgress",
     "AnthemMqttStream",
     "DEFAULT_VALVE_MODEL",
     "Envelope",
