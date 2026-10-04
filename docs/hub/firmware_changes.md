@@ -188,8 +188,12 @@ What was ruled out:
 - **The hub's readable system report.** `gcs_system_report` has no entry at or near any drop. Its
   detailed logs are in the password-encrypted archive.
 
-The two short favourites may simply have finished before a drop came. **Not yet tried:** the same
-favourites with flow control off.
+The two short favourites may simply have finished before a drop came.
+
+**Flow control is not the cause.** Tried 2026-10-03 with HUB flow control **off**: "fifteen
+minutes", started from Home Assistant, dropped **13 s** in, during its warm-up. Started again,
+it dropped **1 min 21 s** later, after settling. Both drops had the same signature as above, the
+valve sent nothing, and the water ran on. Home Assistant sent nothing at either drop.
 
 **What this means in Home Assistant.** The controller's `Favourite` dropdown follows
 `FAVORITE_STS`, so it goes back to `Off` at the drop, correctly. The water does not stop, and the

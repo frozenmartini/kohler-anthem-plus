@@ -136,7 +136,8 @@ Assistant shows <b>both cards</b>, valve and controller, as two devices working 
 <h3 id="real-time-state">MQTT real-time state</h3>
 
 <p>Kohler's cloud tells Home Assistant the moment anything changes, and this integration simply
-listens. Nothing here needlessly checks the shower's state every 10 seconds.</p>
+listens. Nothing here needlessly checks the shower's state every 10 seconds.
+<a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#how-it-works">How it works →</a></p>
 
 <ul>
 <li><b>It is live.</b> Open an outlet at the touchscreen, nudge the temperature in the Konnect app,
@@ -161,6 +162,8 @@ want, and the whole shower reaches the valve as one command.</p>
 
 <p><b>No pausing warm-up.</b> Keep the shower on after the valve's warm-up is finished.
 Your shower will no longer pause and wait for you to resume.</p>
+
+<p><a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#kohler_anthem_pluscustom_shower">Every field of the action, with examples →</a></p>
 
 <table cellpadding="6" align="center">
 <tr>
@@ -195,6 +198,8 @@ bathroom lights to where you want them.</li>
 arrive.</li>
 </ul>
 
+<p><a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#automation-examples">Ready-to-paste YAML examples →</a></p>
+
 <hr>
 
 <h3 id="requirements">Requirements</h3>
@@ -203,7 +208,8 @@ arrive.</li>
 <li>Home Assistant <b>2024.4</b> or later</li>
 <li>A Kohler Konnect account, with the shower already set up in the Konnect app</li>
 <li><b>Internet access.</b> Control is cloud-only for both products. If Kohler's cloud is
-unreachable, nothing here can turn the shower on or off.</li>
+unreachable, nothing here can turn the shower on or off.
+<a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#when-a-device-drops-off-the-cloud">What you see when it drops →</a></li>
 </ul>
 
 <p>The only Python dependency is <code>paho-mqtt</code>, installed automatically.</p>
@@ -280,10 +286,10 @@ network-connected one has an API.</li>
 diagnosable:</p>
 
 <ul>
-<li><b>Download diagnostics</b> — on the integration card and both device pages. One JSON report
+<li><b><a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#diagnostics">Download diagnostics</a></b> — on the integration card and both device pages. One JSON report
 of the whole installation, with credentials and account identity redacted. On
 anything other than a K-28212, this is the single most useful file you can send.</li>
-<li><b>Report Log</b> — a switch on both device pages that captures every raw MQTT message
+<li><b><a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#the-report-log-switch">Report Log</a></b> — a switch on both device pages that captures every raw MQTT message
 <i>and</i> the integration's own decision records (the run-time cutoff and warm-up trails) in one
 file per switch-on, continuing across a Home Assistant restart so "it breaks when I restart"
 stays one piece of evidence.</li>
