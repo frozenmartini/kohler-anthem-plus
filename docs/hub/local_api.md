@@ -484,11 +484,28 @@ client, but that is not a live read. The 3.13 column is the live response above.
 | `music.{source, volume}` | ✓ | ✓ |
 | **`water.duration`** | — | **new** — the favourite's timer, **minutes** as a decimal; `180` = off |
 | **`duration`** (top level) | — | **new** — `0` observed, meaning unknown |
-| `recordedexperiences` (beside `favorites`) | not read by the UI | `[]` |
+| `recordedexperiences` (beside `favorites`) | not in the 2.88 bundle | **read by the new "Captured Routines" tab**; `[]` here |
 
-The bundles agree field for field: every field the UI reads is read the same number of times in both
-builds, except `water.duration`, which appears only in 3.13. Neither build reads the top-level
-`duration`.
+The bundles agree field for field on the favourites themselves: every field the UI reads is read
+the same number of times in both builds, except `water.duration`, which appears only in 3.13.
+Neither build reads the top-level `duration`. *(Corrected 2026-10-07: this table said
+`recordedexperiences` was not read by the UI.)*
+
+**The Favorites page on 3.13 has two tabs**, **Presets** (the `favorites` list) and **Captured
+Routines** (`recordedexperiences`), new in 3.13. On this install the second shows "No Captured
+Routines have been created yet." Both tabs offer the same three things and nothing more:
+
+| UI action | Request |
+|---|---|
+| show a record's details | none — read from `gcs_favorites` |
+| rename | `{"req_command": "update_favorite", "id": <id>, "name": "<new name>"}` — the dialog checks the name against both lists |
+| delete | `{"req_command": "delete_favorite", "id": <id>}` |
+
+**The web UI cannot create a favourite.** A `createFavorite` route exists in both 2.88 and 3.13
+("Create New Favorite", with water-zone and steam sections only and a **Save Favorite** button),
+but nothing links to it and its component has no code: the button sends nothing. Favourites are
+created from the Konnect app, i.e. the cloud API ([`cloud_api.md`](cloud_api.md) §3.3). What
+"captures" a routine is not visible from here.
 
 **`water.duration` is the favourite's timer, new in 3.13.** The Konnect app offers 30 s; 1–10
 min; 15, 20, 25, 30, 45 and 60 min; and off. They are stored in minutes, so 30 s is `0.5`, 2 min
@@ -510,6 +527,16 @@ The cloud REST read of favourites ([`cloud_api.md`](cloud_api.md) §5.2) had no 
 ## 5. LIGHTING — pairing & control
 
 > ## ❌ Pairing was live-tested 2026-08-15 and it does not work — see [`lighting.md`](lighting.md)
+>
+> **Update 2026-10-06: a Sengled E11-N1EA joined on fw 3.13**, with no install code on its
+> label, and the network mode changed to `"unsecured"`. The Hue result below still stands.
+> Details, the bulb's records and the live `LIGHT_STS` format: [`lighting.md`](lighting.md).
+>
+> **2026-10-07:** a Zigbee 3.0 Sengled (E21-N13A) joined both ways — with `bulbs: []`, and with
+> its install-code QR in `bulbs`. `zigbeeconnection` is `"secured"` unless a paired bulb joined
+> without an install code, and returns to it when that bulb is removed; it is not a one-way
+> switch. `delete_light` makes the bulb leave and takes about 37 s. The scan replies now carry
+> `gateway_id`, `group_separation` and `old_entries`; all in [`lighting.md`](lighting.md).
 >
 > Everything in this section is accurate as an *endpoint* reference, but bypassing the
 > §5.6 bug is **not** sufficient to pair a bulb. A Philips Hue Zigbee 3.0 bulb was never

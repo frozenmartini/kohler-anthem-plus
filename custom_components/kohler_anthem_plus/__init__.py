@@ -28,6 +28,7 @@ from .coordinator import (
     DEV_CAPTURE_INSTALLED,
     KohlerAnthemPlusCoordinator,
     entry_reload_signature,
+    zone_clock_store,
 )
 from .const import DOMAIN, ISSUE_NOT_SET_UP, ISSUE_OLD_CAPTURE_FOLDER, OLD_CAPTURE_DIR
 from .repairs import ASIDE_SUFFIX, inspect_old_capture_folder
@@ -257,6 +258,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             async_unregister_services(hass)
             ir.async_delete_issue(hass, DOMAIN, ISSUE_OLD_CAPTURE_FOLDER)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Delete what the entry kept in `.storage`: Endless Shower's saved zone clocks."""
+    await zone_clock_store(hass, entry.entry_id).async_remove()
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

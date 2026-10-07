@@ -1,18 +1,159 @@
 # Kohler Anthem Plus — **Zigbee lighting**: pairing investigation
 
 > Everything about the HUB's lighting subsystem: the Zigbee coordinator, the pairing
-> API, and the **live-tested conclusion that a third-party bulb cannot be joined
-> through the local API on fw 2.88**.
+> API, the **live-tested failure of a Philips Hue bulb on fw 2.88 and 3.13**, and the
+> **Sengled bulb that joined on fw 3.13** (2026-10-06).
 >
 > Extends [`local_api.md`](local_api.md) §5, which documents the endpoints. This file
 > documents what happens when you actually *use* them against real hardware.
 >
-> Tested 2026-08-15 against hub fw **2.88** with a Philips Hue bulb. One installation,
-> one bulb — see [Limits of this result](#limits-of-this-result).
+> Tested 2026-08-15 against hub fw **2.88** with a Philips Hue bulb, and retried through the
+> web UI on fw **3.13** on 2026-10-05 (§2d). One installation, one bulb brand — see
+> [Limits of this result](#limits-of-this-result).
 
 ---
 
-## ❌ Bottom line
+## ✅ 2026-10-06: a Sengled bulb joined
+
+On fw **3.13** a **Sengled E11-N1EA** (Element Color Plus A19) joined the hub — the first bulb
+ever seen on this coordinator. Its label QR has **no install code**:
+
+```
+B0CE18140007E473-[E11-N1EA]
+```
+
+That is the bulb's EUI64 and model, and nothing else, so the web UI files it as an
+*unsecured* bulb (§3a). Zigbee certification lists the E11-N1EA as **Zigbee HA 1.2**, a
+default-link-key bulb.
+
+**It was paired through the hub's own web UI.** The "Unsecured bulbs" warning appeared and was
+accepted, so the UI's scan sent `bulbs: []` (§3a). **An empty-list scan does open the network
+to this bulb.** §3d read that branch correctly: in the unsecured case an empty list is the
+intended payload, not a defect. The 2026-08-15 Hue runs also sent `[]`, so the payload is not
+what failed them.
+
+What the hub reports since (local API, read-only):
+
+| Read | Before (2.88, 2026-08-15) | After |
+|---|---|---|
+| `connected_dev_info.zigbeeconnection` | `"secured"` | **`"unsecured"`** |
+| `connected_dev_info.lightbridge` | `false` | **`true`** |
+| `connected_dev_info.pairedlights` | `[]` | `["140007E473"]` |
+| `get_connected_light_count` | `{"devices": 0}` | `{"devices": 1}` |
+| `get_lightcard_info.groupA` | `connected: 0` | `connected: 1` |
+
+`get_light_settings` now lists the bulb:
+
+```json
+{"deviceid": "0xCA0E", "devicename": "140007E473", "group": "A",
+ "multicolor": true, "status": "Connected"}
+```
+
+- `deviceid` is the bulb's 16-bit **network** address, and it is what `identify_light_device`,
+  `update_light` and `delete_light` take.
+- The default `devicename` is the EUI64 without Sengled's `B0CE18` prefix.
+- **The network mode is now `"unsecured"`.** Nothing in the web UI sets it (§3b, §3c); the hub
+  sets it from how its bulbs joined — see
+  [what sets the network mode](#secured-and-unsecured-what-sets-the-network-mode-2026-10-07).
+
+**The touchscreen controls it live, and the cloud reports it.** The changes below were made
+on the controller's touchscreen, which has the live per-group control the local API lacks
+(see [Even on success](#even-on-success-local-control-does-not-follow)). `LIGHT_STS` arrives
+over MQTT with a populated attribute per group:
+
+```json
+{"code": "LIGHT_STS", "name": "groupA", "component": "lightgroupA", "status": "ON",
+ "state": {"colorinfo": {"color": "Red", "hue": "0", "saturation": "254"},
+           "brightness": "100", "colortemperature": ""}}
+```
+
+Colours carry Zigbee hue and saturation (0–254): Red is hue 0, Orange is hue 18. The whites
+carry a colour temperature in mireds instead, with hue and saturation empty: Neutral White is
+250 (about 4000 K) and Warm White 380 (about 2600 K). Brightness is a percentage.
+
+### The second bulb: a Zigbee 3.0 Sengled, paired from the API
+
+Later the same evening a **Sengled E21-N13A** (Element Classic A19 2700K, **Zigbee 3.0**) was
+paired by driving the API directly, in the web UI's order. Its label *does* carry an install
+code (`Z:<EUI64>$I:<install code>%M:E21N13A`), but on a network that is already `"unsecured"`
+the UI empties the secured list (§3b, `previousConnection`), so it was sent `bulbs: []` like
+the first. It joined on the **first** status poll, 13 s after `zigbee_scan_init`.
+
+With a bulb in the network the scan responses carry fields not seen before:
+
+```json
+{"devices": [{"device_name": "B0CE18140014AE51", "deviceid": "0x80ED",
+              "devicename": "140014AE51", "mac_id": "B0CE18140014AE51", "state": "CONNECTED"}],
+ "gateway_id": "F082C0FFFE56D518",
+ "group_separation": {"groupA": ["0xCA0E"], "groupB": [], "groupC": []},
+ "old_entries": [{"deviceid": "0xCA0E", "devicename": "140007E473", "entry_number": 1,
+                  "mac_id": "B0CE18140007E473", "state": "CONNECTED"}],
+ "removed_later": [], "reset": false}
+```
+
+- **`gateway_id` is the coordinator's own EUI64.** Its OUI `F0:82:C0` is registered to
+  **Silicon Laboratories** — the first identification of the lighting card's radio (§4 had
+  none).
+- `old_entries` lists bulbs already paired; `devices` lists only new ones.
+- The UI's sequence after a find is `zigbee_scan_stop`, then
+  `save_light_settings {devices: [<scanned device> + selected: true, group], groupAicon,
+  groupBicon, groupCicon}` — only the new bulbs, with each group's icon (`71` = Light). Here
+  the save took **33 s** and returned `{"status": "true"}`; the bulb then appears in
+  `get_light_settings` with `multicolor: false`.
+
+### `multicolor` decides what the Konnect app offers
+
+The hub records each bulb's capability as `multicolor` in `get_light_settings`, and the
+Konnect app builds its light controls from it (observed 2026-10-07):
+
+| Bulb | Kind | `multicolor` | Konnect app shows |
+|---|---|---|---|
+| Sengled E11-N1EA (group A) | RGB colour | `true` | a **colour picker** with the colour choices, plus brightness |
+| Sengled E21-N13A (group B) | white only, fixed 2700 K | `false` | **brightness only** — no colour picker |
+
+Nobody sets `multicolor`: the save request carries no such field, so the hub works it out from
+the bulb itself — most likely from whether it has the Zigbee Color Control cluster (`0x0300`),
+which Sengled's colour bulbs have and its white bulbs lack (inferred). A fake bulb that should
+take colour commands has to present that cluster.
+
+### Secured and unsecured: what sets the network mode (2026-10-07)
+
+Both bulbs were then removed and paired again from the API, reading
+`connected_dev_info.zigbeeconnection` after each step:
+
+| Step | Paired afterwards | Mode |
+|---|---|---|
+| Start | E11-N1EA (no install code); E21-N13A (paired with `bulbs: []`) | unsecured |
+| `delete_light` the E11-N1EA | E21-N13A | unsecured |
+| `delete_light` the E21-N13A | none | **secured**, `lightbridge: false`; group presets reset, icons cleared |
+| E21-N13A scanned **with its full QR in `bulbs`**, saved to B | E21-N13A | **secured** |
+| E11-N1EA scanned with `bulbs: []`, read *before* the save | both | **unsecured** |
+
+**The mode is `"secured"` unless a paired bulb joined without an install code, and it goes back
+when the last such bulb is removed.** The E21-N13A kept the network unsecured on its own at
+first because it, too, had joined without its code. The flip happens during the scan, before
+`save_light_settings`; whether at the empty-list `zigbee_scan_init` or at the join itself was
+not separated.
+
+- **The install-code path works.** With the QR in `bulbs`, `zigbee_scan_init` echoes the list
+  back, and the bulb appeared on the second status poll, about 27 s in (13–14 s on the default
+  key). The hub only says `"secured"`; which key the bulb used is not visible from the API.
+- **The web UI follows the mode.** On a secured network it sends a `$I` QR in `bulbs`; once the
+  network is unsecured, or an unsecured bulb is queued, it sends `bulbs: []` (§3b). So on an
+  already-unsecured network even an install-code bulb joins without its code.
+- **`delete_light` tells the bulb to leave.** It takes about 37 s, and both removed bulbs went
+  back into pairing mode by themselves. Re-paired, each got the same network address as before
+  (`0xCA0E`, `0x80ED`).
+- **Timings:** `save_light_settings` 24–33 s; `zigbee_scan_status` about 10 s per call;
+  `zigbee_scan_stop` about 4.6 s. The UI's spinners hide all of this.
+- `reset: false` appears in scan replies to an empty `bulbs` list.
+
+**What this changes below.** The Hue result (§2) stands, but its explanation narrows to one:
+see §4.
+
+---
+
+## ❌ Bottom line (2026-08-15, Philips Hue)
 
 **A Philips Hue Zigbee 3.0 bulb could not be joined to the hub's Zigbee coordinator,
 under conditions where every failure mode on our side had been eliminated.** The same
@@ -106,6 +247,17 @@ Two features make this decisive:
 | Bulb not actually reset | Disproved — it joined Z2M seconds later, twice |
 | Bulb out of range | It reached Z2M's mesh *from beside the Kohler hub* |
 | Z2M stealing the bulb | Its permit-join was **closed** for the first 5.5 minutes |
+
+### 2d. Retest through the web UI on fw 3.13 (2026-10-05)
+
+After the hub moved to fw **3.13**, a factory-reset Philips Hue bulb was taken through the
+web UI's own unsecured path, accepting the risk prompt, **three separate times**. The hub
+never found it, and the UI gave up after about 10 minutes each time. The same bulb joined
+Zigbee2MQTT at once.
+
+This adds a firmware, not a payload: the UI's unsecured path sends `bulbs: []` (§3a), which
+§2c already covers on 2.88. The 3.13 bundle's pairing code is unchanged
+([`local_api.md`](local_api.md) §5.6).
 
 ---
 
@@ -207,23 +359,37 @@ Worth stating plainly, because it is the intuitive explanation and it does not h
   on/off `0x0006`, level `0x0008`, colour temp `0x0300`. The only Philips-specific item is
   an **opt-in, off-by-default** option Z2M describes as using "a Philips-specific protocol
   *instead of* standard Zigbee commands".
-- **Kohler names Sengled but no model**, and whether Sengled bulbs carry an install code is
-  unknown. If they do not, they are default-link-key bulbs like Hue, and an install-code-only
-  coordinator would reject Kohler's own supported brand. That is untested.
-- **Coordinator silicon is irrelevant.** Whatever chip the lighting card uses (the API
-  exposes no EUI64, module id or vendor — only `zigbee.firmware: "1.31"` and node name
-  `gcs_zigbee`), Zigbee certification exists so certified devices interoperate. What gates a
+- **Kohler names Sengled but no model**, and whether a given Sengled bulb carries an install
+  code is unknown. Sengled uses both kinds of label: its own app (Sengled Home 2.8.3) parses
+  an install-code QR, `Z:<EUI64>$I:<install code>%M:<product code>`, and also a plain one,
+  `[<model>] <EUI64>`, with no install code. Zigbee certification records put Sengled's older
+  lines (`Z01-*`, most `E11-*`, `E12-*`) at **Zigbee HA 1.2** and the later `E21-*` line at
+  **Zigbee 3.0**. Zigbee 3.0 allows an install code but does not require one on the label, so
+  only reading a real bulb's QR settles it. *Since tested (2026-10-06): an E11-N1EA's label has
+  no install code and an E21-N13A's has one; both joined without it.*
+- **Coordinator silicon is irrelevant.** Whatever chip the lighting card uses (before a bulb was
+  paired the API exposed only `zigbee.firmware: "1.31"` and node name `gcs_zigbee`; the scan's
+  `gateway_id` has since shown a Silicon Labs radio, see the top of this file), Zigbee certification exists so certified devices interoperate. What gates a
   join is *firmware policy*: whether permit-join is truly opened, Trust Center install-code
   policy, and any vendor whitelist.
 
-**Therefore:** if a Sengled joins where a Hue does not, the only remaining explanation is a
-**manufacturer/model whitelist in Kohler's firmware** — not the protocol, not the profile,
-not the silicon.
+**Two Sengleds have now joined where the Hue did not** (2026-10-06, see the top of this file):
+an E11-N1EA (Zigbee HA 1.2) and an E21-N13A (Zigbee 3.0), both on the first attempt, both
+through the unsecured path with `bulbs: []`.
 
-**A possible corollary.** *If* a Sengled QR decodes without `$I`, it lands in
-`unscuredBulbs` and hits the §3a bug — so **on fw 2.88 Kohler's own supported brand could
-not be added through the web UI either**, and the unsecured path would be broken for
-everyone on this firmware. Untested — it needs a Sengled bulb in hand.
+| Candidate | Status |
+|---|---|
+| The Zigbee 3.0 join procedure (a 3.0 bulb asks to replace the default link key after joining) | **Ruled out** — the E21-N13A is Zigbee 3.0 and joined |
+| The payload or the path | **Ruled out** — the same `[]` on the same path failed the Hue and admitted both Sengleds |
+| The network mode | **Unlikely** — the 2026-10-05 Hue attempt took the same UI path, warning accepted, as the E11-N1EA that joined; the Hue was refused and the mode did not change |
+| **An identity whitelist in Kohler's firmware** — the `B0:CE:18` OUI, manufacturer code `0x1160`, or the model | **The working conclusion** (owner, 2026-10-06): the hub admits Sengled bulbs only |
+
+Strictly, the Hue has not been retried since the network became `"unsecured"`, and which
+identity field the hub checks is not known.
+
+**The corollary below did not hold on 3.13.** *If* a Sengled QR decodes without `$I`, it lands
+in `unscuredBulbs` and hits the §3a bug, which suggested Kohler's own supported brand could not
+be added through the web UI. A Sengled with no `$I` did join on 3.13.
 
 ---
 
@@ -339,10 +505,12 @@ warning — and remember `toggle_zigbee` is a *toggle*, not a set.
 
 ## Limits of this result
 
-- **One hub, one firmware (2.88), one bulb, one installation.** Nothing here has been
-  reproduced on other hardware or other firmware.
-- **Only Philips Hue was tested.** No Sengled — the brand Kohler names — was ever
-  tried, so the whitelist hypothesis in §4 is untested in both directions.
+- **One hub, one bulb brand, one installation.** The controlled experiments ran on fw 2.88;
+  on 3.13 only the web UI's own path was retried (§2d). Nothing here has been reproduced on
+  other hardware.
+- **Three bulbs, two brands.** A Philips Hue (Zigbee 3.0) never joined; two Sengleds, one HA 1.2
+  and one Zigbee 3.0, did on 3.13. No third brand has been tried, so "Sengled only" rests on one
+  refused brand.
 - **"Firmware guarded" is a hypothesis, not a finding.** It fits the evidence and the owner
   reports no known case of anyone adding third-party lighting to this product, but §6 means
   we cannot see the coordinator's decision, so no mechanism has been demonstrated.

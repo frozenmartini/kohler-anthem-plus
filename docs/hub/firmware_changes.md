@@ -13,7 +13,7 @@ known only from the hub's web-UI bundle, the text says so.
 |---|---|---|
 | Hub version (`get_hub_version_info`) | `2.88` | `3.13` |
 | Control UI / UI assets | 3.23 / 2.31 | 3.40 / 2.39 |
-| Hub web UI | — | one new feature: **Anthem Sensor** (a GPIO sensor accessory). Endpoints `get_gpio_sensor_card_info`, `get_gpio_sensor_settings`; command `update_gpio_sensor_settings`. Nothing removed. |
+| Hub web UI | — | **Anthem Sensor** (a GPIO sensor accessory): endpoints `get_gpio_sensor_card_info`, `get_gpio_sensor_settings`; command `update_gpio_sensor_settings`. And *(found 2026-10-07)* a **Captured Routines** tab beside Presets on the Favorites page, reading `gcs_favorites.recordedexperiences` — rename and delete only, see [`local_api.md`](local_api.md#reading-favourites-gcs_favorites--and-the-timer-313-added). Nothing removed. |
 | `get_valve_settings.warmupmode` | `"on"` / `"off"` / `"pause"` (string) | **boolean**, plus a new `pausemode` boolean |
 | `get_hub_settings` | — | new `timeLimit` and `timeLimitEnabled`: the **Ambiance Accessories Time Limit**. **On, 10 min, by default.** See [below](#ambiance-accessories-time-limit). |
 | Favourites (`gcs_favorites`, MQTT `FAVORITES_SNAPSHOT`) | no timer; a favourite runs until stopped | **a timer per favourite**, stored as `water.duration` in minutes (`0.5` … `60`, `180` = "off"), plus a top-level `duration`. ⚠️ Favourites also **drop out early** on 3.13. See [below](#favourites-gain-a-timer). |
@@ -77,17 +77,29 @@ The same record carries the clock (`datetime`, `timezone`) and the Zigbee and Bl
 So a write built from a stale read can set any of those back. The setup wizard sends the same
 `data` under `hub_config_init`. Nothing here has been written by this project.
 
-**Not established:**
+**Seen working, 2026-10-07, with lighting** (two Zigbee bulbs, `timeLimit` 10, enabled):
 
-- **What counts as "interaction".** The description says the hub's interface. Whether a command
-  from the Konnect app, the cloud API or this integration resets the timer is unknown. If it
-  does not, then music or lighting started from Home Assistant may be switched off by the hub
-  after `timeLimit` minutes.
-- **Whether water is affected.** The description names only music and lighting.
-- **When the timer starts:** when the accessory starts, or at the last touch.
+```text
+01:39:11Z  LIGHT_STS ON,ON      lights on from the touchscreen
+01:45:51.802  SHOWER_VALVE_STS OFF,OFF   water stopped at the controller (the controller's message
+01:45:51.882  GCS 0184C800 / 1184C800    80 ms before the valve's 00/00: a stop from the controller)
+01:55:52.307  LIGHT_STS OFF,OFF  nobody sent anything                              +600.4 s
+01:57:53.312  LIGHT_STS OFF,OFF  group A's colour reset to the stored preset        +121.0 s
+```
 
-All three can be tested at the fixture: start music from Home Assistant and do not touch the
-panel. Then check whether it stops after 10 minutes, and whether MQTT reports the stop.
+- **It turns the lights off**, and MQTT reports it as an ordinary `LIGHT_STS` with `status: OFF`.
+- **The timer runs from the last activity at the controller, not from when the lights came on.**
+  The lights had been on for 16.7 minutes; they went off 10 minutes and 0.4 s after the water
+  was stopped at the controller. Home Assistant had sent nothing since 01:37:49.
+- **The controller's two-minute session-end reset follows it** (121.0 s later), as after any
+  session end — see [case study 7 §6](../case_studies/07_the_controller_sweeps.md#6--the-shower-does-not-end-when-the-water-stops).
+
+**Still not established:**
+
+- **Whether a command from the Konnect app, the cloud API or this integration counts as
+  interaction.** If not, music or lighting started from Home Assistant may be switched off by the
+  hub `timeLimit` minutes after the last touch at the panel.
+- **Music**, and **whether water is affected**. The description names only music and lighting.
 
 ### Favourites gain a timer
 

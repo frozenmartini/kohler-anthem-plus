@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CoreState, HomeAssistant, callback
 from homeassistant.exceptions import (
     ServiceValidationError,
     ConfigEntryAuthFailed,
@@ -36,6 +36,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -159,9 +160,20 @@ from .const import (
     RELOAD_IGNORED_OPTION_KEYS,
     SCAN_INTERVAL,
     SYNC_DEFAULT_PRESET_TIMER,
+    ZONE_CLOCK_SAVE_DELAY_SECONDS,
+    ZONE_CLOCK_STORE_VERSION,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def zone_clock_store(hass: HomeAssistant, entry_id: str) -> Store:
+    """Where an entry's Endless Shower zone clocks are saved across a restart.
+
+    `{"valves": {device_id: ZoneCutoffDetector.export()}}`. Also used by
+    `async_remove_entry` in `__init__.py`, to delete it with the entry.
+    """
+    return Store(hass, ZONE_CLOCK_STORE_VERSION, f"{DOMAIN}.zone_clocks.{entry_id}")
 
 
 def entry_reload_signature(entry: ConfigEntry) -> tuple[Any, ...]:
@@ -522,6 +534,16 @@ class Valve:
         # message, and it means enabling the option takes effect immediately rather than from
         # the next time the shower happens to start.
         self._cutoff = ZoneCutoffDetector()
+        # The detector's clocks as last handed to the coordinator's store, so a restart
+        # mid-shower can carry them over (`ZoneCutoffDetector.export`). Held here rather than
+        # read from the detector when the store writes, and frozen while stopping
+        # (`_sync_saved_clocks`): an unload forgets the detector's clocks (`stop` ->
+        # `connectivity_lost`) before the unload's own save, and on a Core restart an MQTT
+        # drop between the stop event and the final write would forget them the same way.
+        # None until `resume_saved_clocks` has run: nothing is saved before the previous
+        # process's clocks have been offered, or they would be overwritten unseen.
+        self.saved_clocks: dict[str, Any] | None = None
+        self._stopping = False
         # Last outlet masks seen with water actually running. The valve wipes every mask at
         # a run-time cutoff, so this is the only record of what to restore.
         self._last_open_masks: dict[int, int] | None = None
@@ -697,9 +719,45 @@ class Valve:
     def forget_timings(self) -> None:
         """Drop the cutoff detector's clocks across a stream gap. See `_handle_connected`."""
         self._cutoff.forget()
+        self._sync_saved_clocks()
+
+    def resume_saved_clocks(self, saved: Any) -> None:
+        """Offer the detector the clocks the previous process saved for this valve.
+
+        Once, at setup, after the journals exist and before the stream starts. See
+        "Carrying a zone's clock across a Home Assistant restart" in `runtime_cutoff.py`.
+        """
+        self._cutoff.offer_resume(saved)
+        # What the store already holds, near enough — not a change worth a write.
+        self.saved_clocks = self._cutoff.export()
+
+    @callback
+    def resume_clocks_from_rest(self) -> None:
+        """Give saved clocks their first look from a reconciled REST snapshot."""
+        masks, paused, readings = self._zone_snapshot()
+        self._cutoff.resume_from_snapshot(masks, paused, self._zone_limits(), readings)
+        self._sync_saved_clocks()
+
+    @callback
+    def _sync_saved_clocks(self) -> None:
+        """Hand the coordinator's store the detector's clocks, when they changed."""
+        if (
+            self.saved_clocks is None
+            or self._stopping
+            # A Core restart does not unload the entry, so `stop` never runs; the store's
+            # final write takes what is held here.
+            or self.hass.state in (CoreState.stopping, CoreState.final_write)
+        ):
+            return
+        clocks = self._cutoff.export()
+        if clocks != self.saved_clocks:
+            self.saved_clocks = clocks
+            self.coordinator.schedule_clock_save()
 
     def stop(self) -> None:
         """Cancel everything that could fire into a torn-down coordinator."""
+        # First, so the clocks forgotten below stay saved for the next process.
+        self._stopping = True
         self.connectivity_lost("the integration is shutting down")
         self._cancel_warmup_restore("the integration is shutting down")
         self._cancel_warmup_seed_reread("the integration is shutting down")
@@ -1350,23 +1408,9 @@ class Valve:
             return
 
         self._learn_run_times(state)
-        masks: dict[int, int] = {}
-        paused: dict[int, bool] = {}
-        readings: dict[int, ZoneReading] = {}
-        for zone in self.model.zones:
-            word = state.zone_word(zone)
-            masks[zone] = word.outlet_mask if word else 0
-            paused[zone] = bool(word and word.paused)
-            if word is not None:
-                # Fahrenheit unconditionally, whatever the account displays: this feeds a
-                # diagnostic log that gets read alongside captures from other sessions, and
-                # a unit that changes with a setting makes those incomparable.
-                readings[zone] = ZoneReading(
-                    flow_percent=round(word.flow_percent, 1),
-                    temperature_f=round(word.temperature_celsius * 9 / 5 + 32, 1),
-                )
-
+        masks, paused, readings = self._zone_snapshot()
         fired = self._cutoff.update(masks, paused, self._zone_limits(), readings)
+        self._sync_saved_clocks()
         if not fired or not self.restart_on_runtime_cutoff:
             if fired:
                 # Detected but not acted on. Without this line the debug log would show a
@@ -1389,6 +1433,28 @@ class Valve:
         task = self.hass.async_create_task(self._async_restart_after_cutoff(fired, cut_at))
         self._cutoff_tasks.add(task)
         task.add_done_callback(self._cutoff_tasks.discard)
+
+    def _zone_snapshot(
+        self,
+    ) -> tuple[dict[int, int], dict[int, bool], dict[int, ZoneReading]]:
+        """Each zone's outlet mask, pause flag and reading, as the cutoff detector takes them."""
+        state = self.gcs_state
+        masks: dict[int, int] = {}
+        paused: dict[int, bool] = {}
+        readings: dict[int, ZoneReading] = {}
+        for zone in self.model.zones:
+            word = state.zone_word(zone)
+            masks[zone] = word.outlet_mask if word else 0
+            paused[zone] = bool(word and word.paused)
+            if word is not None:
+                # Fahrenheit unconditionally, whatever the account displays: this feeds a
+                # diagnostic log that gets read alongside captures from other sessions, and
+                # a unit that changes with a setting makes those incomparable.
+                readings[zone] = ZoneReading(
+                    flow_percent=round(word.flow_percent, 1),
+                    temperature_f=round(word.temperature_celsius * 9 / 5 + 32, 1),
+                )
+        return masks, paused, readings
 
     @callback
     def _journal(self, event: str, **fields: Any) -> None:
@@ -1555,6 +1621,7 @@ class Valve:
                 cut.zone: cut.reading for cut in fired if cut.reading is not None
             },
         )
+        self._sync_saved_clocks()
 
     async def async_apply_valve(
         self,
@@ -2514,6 +2581,8 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # singular `gcs_*` field here, and everything that acted on it.
         self.valves: list[Valve] = []
         self._valves_by_id: dict[str, Valve] = {}
+        # Endless Shower's zone clocks across a restart. See `zone_clock_store`.
+        self._clock_store = zone_clock_store(hass, entry.entry_id)
         # Every Anthem Plus controller on the account, in the order the cloud lists them,
         # plus the same objects keyed by device id for envelope routing. Empty on a
         # valve-only account. See `Controller` for what each one carries.
@@ -2740,6 +2809,10 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         watch.needs_reseed = False
         watch.journal("reconcile_done")
         if isinstance(device, Valve):
+            # The first look at a clock saved before a restart, when the valve has said
+            # nothing since. On 2026-10-06 its next message was the cut itself, 47 minutes
+            # later — too late to time the zone from.
+            device.resume_clocks_from_rest()
             device.resume_pending_warmup()
 
     async def async_setup(self) -> None:
@@ -2879,6 +2952,10 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for valve in self.valves:
             valve.journal_baseline()
         self.connectivity_baseline()
+        # Before the stream, so the first message is also the first look at a saved clock.
+        saved = await self._async_load_clocks()
+        for valve in self.valves:
+            valve.resume_saved_clocks(saved.get(valve.device_id))
 
         self.stream = AnthemMqttStream(
             self.client,
@@ -2961,6 +3038,33 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             device_id,
         )
 
+    async def _async_load_clocks(self) -> dict[str, Any]:
+        """The zone clocks the previous process saved, by valve device id. {} if none."""
+        try:
+            data = await self._clock_store.async_load()
+        except (HomeAssistantError, OSError, ValueError) as err:
+            _LOGGER.debug("Could not read the saved zone clocks: %s", err)
+            return {}
+        valves = data.get("valves") if isinstance(data, dict) else None
+        return valves if isinstance(valves, dict) else {}
+
+    @callback
+    def schedule_clock_save(self) -> None:
+        """Save the valves' zone clocks shortly. Called by a valve whose clocks changed."""
+        self._clock_store.async_delay_save(
+            self._clock_data, ZONE_CLOCK_SAVE_DELAY_SECONDS
+        )
+
+    @callback
+    def _clock_data(self) -> dict[str, Any]:
+        return {
+            "valves": {
+                valve.device_id: valve.saved_clocks
+                for valve in self.valves
+                if valve.saved_clocks
+            }
+        }
+
     @callback
     def _handle_auth_error(self, err: Exception) -> None:
         """Surface a rejected credential as a reauth prompt.
@@ -3025,6 +3129,11 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._reseed_task.cancel()
         for valve in self.valves:
             valve.stop()
+        if any(valve.saved_clocks is not None for valve in self.valves):
+            # Now rather than on the delay: a reload builds the next coordinator at once,
+            # and it must read these, not the file as it was. While Home Assistant is
+            # stopping, the store holds this for its final write instead.
+            await self._clock_store.async_save(self._clock_data())
         for controller in self.controllers:
             controller.cloud_watch.async_stop()
         if self.stream is not None:

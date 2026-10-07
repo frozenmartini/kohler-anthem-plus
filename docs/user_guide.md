@@ -477,6 +477,14 @@ What it does:
   reference K-28212, twice on 2026-09-06 — the pause arrived 35 s and 69 s after the command
   and the shower was back on 1.2 s and 0.8 s later. Please report how it behaves on yours.
 
+* ⚠️ **On an Anthem Plus system, a shower started within about two minutes of the controller
+  ending a session can be cut off.** When the controller ends a session — the shower stopped
+  at the touchscreen, Stop all, a favourite ending, music turning off — it clears the valve about
+  two minutes later. This action writes to the valve directly, so the controller does not know a
+  new shower has started, and that pending clear stops it. Seen twice in 12 runs on the reference
+  system (2026-10-01 and 2026-10-07), each time 119–120 s after the session ended. Running the
+  action again afterwards works. Details: [case study 7 §6c](case_studies/07_the_controller_sweeps.md#6c--a-shower-started-inside-the-two-minutes-is-cleared-too).
+
 The response carries the two command words it sent, so the action doubles as a way to learn
 the word for `send_valve_hex` below.
 
@@ -564,6 +572,13 @@ producing a shower that doesn't stop on its own.
 
 > ⚠️ This deliberately defeats a safety-adjacent limit. It is off by default, and you should
 > understand why that limit exists on your installation before turning it on.
+
+The integration recognises the valve's cut by timing each zone from when it started flowing.
+**Restarting Home Assistant mid-shower keeps that timer** — but only if the zone is still
+running the same outlets, flow and temperature when the integration comes back. If anything
+changed while it was down, that shower's cut is not restarted (the safe way to be wrong), and
+the next shower is timed normally. The cutoff records in the Report Log say which happened:
+`flow_resume` or `resume_declined` with the reason.
 
 ### The Report Log switch
 

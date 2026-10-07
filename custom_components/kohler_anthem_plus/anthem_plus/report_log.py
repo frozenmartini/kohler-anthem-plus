@@ -115,6 +115,12 @@ part of the integration that can turn water back ON by itself (Endless Shower):
     arm             the detector armed at startup: `enabled` (the Endless
                     Shower switch), the run-time limits it knows per outlet
     flow_start      a zone started flowing: `zone`, `mask`, `limits`
+    resume_offered  at startup, a zone clock saved before the restart: `zone`,
+                    `mask`, `age` (seconds since that zone started)
+    flow_resume     the first look found the zone still flowing the same word,
+                    so its clock carries on: `flowing_for`, `source` rest/mqtt
+    resume_declined the first look did not match: `reason`, `mask` vs
+                    `saved_mask`; that zone is timed from its next start
     mask_change     outlets changed while flowing: `mask`, `was`, `flowing_for`
     setting_change  flow or temperature moved while the outlets did not —
                     the touchscreen adjusting a dial mid-shower

@@ -270,6 +270,47 @@ That also reframes the population in [`intro.md`](intro.md) §3a: the 40 of 61 t
 at 119.6–120.7 s were not pauses tearing themselves down. They were pauses still outstanding
 when the **session-end** timer fired and zeroed everything. One clock, not two.
 
+### 6c. ⭐ A shower started inside the two minutes is cleared too
+
+**Added 2026-10-07.** Once the session-end clock is running, **nothing started in the meantime
+cancels it** — not water sent straight to the valve, and not water resumed by hand. When it
+fires, its `00/00` clears whatever is running, with no command from anyone.
+
+The clearest case, from Home Assistant's `custom_shower` (which writes to the valve directly, so
+the controller never learns a shower began):
+
+```text
+01:35:09.660  Home Assistant: hub stopall
+01:35:12.196  LIGHT_STS OFF — the stop-all finishing; the controller's session ends
+01:36:24.347  custom_shower: outlet 3, 38.8 °C (written to the valve)
+01:36:26.271  valve warms up (masks 07/03)
+01:37:05.972  warm-up ends in the pause (0x40/0x40); 9 ms later custom_shower resumes it
+01:37:07.501  0584C804 — outlet 3 running
+01:37:11.550  0184C800 / 1184C800 — cleared, byte 3 0x00, nothing sent       +119.35 s
+01:37:12.225  LIGHT_STS OFF — the controller's own reset notice
+```
+
+All the cases found in the MQTT history since 2026-08-13 (the command journal, which proves
+nothing was sent, starts 2026-09-25):
+
+| Cleared at (UTC) | What ended the session | Gap | Water that was cut |
+|---|---|---|---|
+| 2026-08-30 06:59:37 | music ON→OFF blip | 127.3 s | a shower started directly at the valve, 14 s into its warm-up |
+| 2026-09-05 02:52:50 | music ON→OFF blip | 120.2 s | outlet 3, resumed by hand after the warm-up pause |
+| 2026-09-17 14:51:43 | zone 2's `0x40` pause | 129.5 s | zone 2 outlet 1, resumed by hand 2 s after the pause |
+| 2026-10-01 05:06:56 | music ON→OFF blip | **119.66 s** | `custom_shower`, 25 s into its warm-up (journal: nothing sent) |
+| 2026-10-07 01:37:11 | Stop all (lights off) | **119.35 s** | `custom_shower`, 4 s after its warm-up resume (above) |
+
+Two things follow:
+
+- **The clock is started by more than water stopping.** Stop all, and a **music** session
+  ending, start it too — even a music ON→OFF blip a third of a second long. A music session
+  *starting* does not: on 2026-09-26 music came on 18 s before a `custom_shower` and stayed on,
+  and the shower was not cut.
+- **It is invisible from the valve's side.** The valve's own reports give no warning; only the
+  controller's stream shows the session ending. Two of 12 `custom_shower` runs since
+  2026-09-25 were cut this way.
+
 ## 7. ⭐ What this resolves in earlier case studies
 
 ### 7a. Case study 5's `00/00` is the controller's ceiling — mechanism and all

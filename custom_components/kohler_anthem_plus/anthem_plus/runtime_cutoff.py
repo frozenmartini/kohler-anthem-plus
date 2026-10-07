@@ -295,6 +295,39 @@ def suspected_controller_limit(duration: float) -> int | None:
 LOCAL_WRITE_GRACE_SECONDS = 30.0
 
 # ---------------------------------------------------------------------------
+# Carrying a zone's clock across a Home Assistant restart
+# ---------------------------------------------------------------------------
+# The clocks live in this process, so a restart mid-shower used to lose them, and that
+# shower's cutoff could not be judged. Measured 2026-10-06, two Core restarts in one shower:
+#
+#     06:41:11  zone 2 starts
+#     06:53:36  restart #1 — clock lost. The valve said nothing more until the cut itself,
+#               so no clock was ever started again
+#     07:41:11  the valve pauses zone 2 at 3599.86 s — not judged, not restored
+#     07:41:46  the owner restarts the shower by hand
+#     07:49:26  restart #2 — clock lost again, restarted at 07:49:50 from the first message:
+#               8 minutes late, so its cut would have measured ~3116 s and been ignored
+#
+# So the running clocks are saved (`export`) and offered to the next process
+# (`offer_resume`), which takes one back only at its **first look** at that zone, and only
+# when the zone is still flowing **the same word**: the same outlets, and flow and temperature
+# within the tolerances below. Anything else declines it and the zone is timed from its next
+# start as before. A clock older than the zone's longest limit is declined too: the valve
+# would have cut that session already, so whatever is flowing now is a new one.
+#
+# Why this cannot restart water that should stay off: a wrongly resumed clock is one that
+# started EARLIER than the real session (it was stopped and restarted, with identical settings,
+# while Home Assistant was down). The valve then cuts at real start + limit, which this clock
+# measures as longer than the limit — "matches no limit", ignored, exactly as without this.
+# Firing still needs the `0x40` pause landing within `CUTOFF_TOLERANCE_SECONDS` of a limit.
+#
+# Tolerances, not equality, because the first look is often a REST snapshot (the reconnect
+# reconcile) and the saved reading came from MQTT: REST reports flow on the device's 0-50
+# scale, so it cannot say 82.5 %.
+RESUME_FLOW_TOLERANCE_PERCENT = 1.0
+RESUME_TEMPERATURE_TOLERANCE_F = 0.5
+
+# ---------------------------------------------------------------------------
 # Self-diagnosis: noticing a limit we do not know about
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
@@ -340,9 +373,11 @@ class ZoneCutoffDetector:
     """Tracks how long each zone has been flowing and reports timer-driven closes.
 
     Feed it every valve snapshot with :meth:`update`; it returns the zones that just hit
-    their limit. Timing comes from when *this process* saw the zone start flowing, so a
-    restart mid-shower loses the start time and that session cannot be judged — which is the
-    right failure, since guessing would mean re-opening a valve on no evidence.
+    their limit. Timing comes from when *this process* saw the zone start flowing. Across a
+    restart, :meth:`export` and :meth:`offer_resume` carry a clock over, but only to a zone
+    still flowing the same word — see "Carrying a zone's clock across a Home Assistant
+    restart" above. Anything else is not judged, which is the right failure, since guessing
+    would mean re-opening a valve on no evidence.
     """
 
     #: Where the decision trail goes. See `report_log.py` for why this is worth having: a
@@ -359,6 +394,188 @@ class ZoneCutoffDetector:
     # zone -> monotonic time we last CLOSED it ourselves, to suppress self-inflicted
     # detections. Only closes are recorded; see `note_local_write`.
     _local_close: dict[int, float] = field(default_factory=dict)
+    # zone -> wall-clock time matching `_flowing_since`, for `export` only: a monotonic time
+    # means nothing to the next process.
+    _started_wall: dict[int, float] = field(default_factory=dict)
+    # zone -> a clock the previous process saved, waiting for this one's first look at the
+    # zone. Kept in its saved form so `export` can hand it on unchanged if Home Assistant
+    # restarts again before that look.
+    _resumable: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+    def _start_clock(self, zone: int, now: float, age: float = 0.0) -> None:
+        """Start timing a zone, `age` seconds ago."""
+        self._flowing_since[zone] = now - age
+        self._started_wall[zone] = time.time() - age
+
+    def export(self) -> dict[str, dict[str, Any]]:
+        """The clocks to save for the next process, keyed by zone as a string (JSON keys).
+
+        The zones being timed, plus any saved clock not yet looked at. Each holds `started`
+        (epoch seconds), `mask`, and `flow_percent` / `temperature_f` when known: the word
+        :meth:`offer_resume` compares at the first look.
+        """
+        out = {str(zone): dict(saved) for zone, saved in self._resumable.items()}
+        for zone, started in self._started_wall.items():
+            if zone not in self._flowing_since:
+                continue
+            clock: dict[str, Any] = {
+                "started": round(started, 3),
+                "mask": self._last_mask.get(zone, 0),
+            }
+            reading = self._last_reading.get(zone)
+            if reading is not None:
+                clock["flow_percent"] = reading.flow_percent
+                clock["temperature_f"] = reading.temperature_f
+            out[str(zone)] = clock
+        return out
+
+    def offer_resume(self, saved: Any) -> None:
+        """Take clocks the previous process saved with :meth:`export`.
+
+        Nothing is timed yet: each is held until this process first looks at its zone — the
+        reconnect reconcile (:meth:`resume_from_snapshot`) or the first message
+        (:meth:`update`) — and is taken or declined there.
+        """
+        if not isinstance(saved, dict):
+            return
+        for key, clock in saved.items():
+            try:
+                zone = int(key)
+                started = float(clock["started"])
+                mask = int(clock["mask"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if zone in self._flowing_since or not mask:
+                continue
+            kept: dict[str, Any] = {"started": started, "mask": mask}
+            try:
+                kept["flow_percent"] = float(clock["flow_percent"])
+                kept["temperature_f"] = float(clock["temperature_f"])
+            except (KeyError, TypeError, ValueError):
+                kept.pop("flow_percent", None)
+            self._resumable[zone] = kept
+            self.journal.note(
+                "resume_offered",
+                zone=zone,
+                mask=mask,
+                age=round(time.time() - started, 2),
+            )
+
+    def _first_look(
+        self,
+        zone: int,
+        mask: int,
+        flowing: bool,
+        limits: tuple[int, ...],
+        reading: ZoneReading | None,
+        source: str,
+    ) -> float | None:
+        """Take or decline a saved clock at this process's first look at `zone`.
+
+        Returns the clock's age in seconds when it is taken, else None. Either way the saved
+        clock is gone afterwards: the first look decides, once.
+        """
+        saved = self._resumable.pop(zone, None)
+        if saved is None:
+            return None
+        age = time.time() - saved["started"]
+
+        def decline(reason: str) -> None:
+            self.journal.note(
+                "resume_declined",
+                zone=zone,
+                reason=reason,
+                source=source,
+                mask=mask,
+                saved_mask=saved["mask"],
+                age=round(age, 2),
+            )
+
+        if not flowing:
+            decline("the zone is not flowing")
+            return None
+        if mask != saved["mask"]:
+            decline("the outlets changed")
+            return None
+        if reading is not None and "flow_percent" in saved and (
+            abs(reading.flow_percent - saved["flow_percent"])
+            > RESUME_FLOW_TOLERANCE_PERCENT
+            or abs(reading.temperature_f - saved["temperature_f"])
+            > RESUME_TEMPERATURE_TOLERANCE_F
+        ):
+            decline("flow or temperature changed")
+            return None
+        if not limits:
+            decline("no maximumRunTime known for this zone's outlets")
+            return None
+        if age < 0 or age >= max(limits):
+            decline("the saved start is not within this zone's longest limit")
+            return None
+        return age
+
+    def resume_from_snapshot(
+        self,
+        masks: dict[int, int],
+        paused: dict[int, bool],
+        limits: dict[int, tuple[int, ...]],
+        readings: dict[int, ZoneReading] | None = None,
+    ) -> None:
+        """A first look from a REST snapshot: take or decline saved clocks, nothing else.
+
+        Unlike :meth:`update` this never starts a fresh clock and never ends one, so it
+        cannot fire: a REST read lags the valve, and a duration measured from one would be
+        wrong. It exists because the valve can stay silent until the cut itself — 47 minutes
+        on 2026-10-06 — and without it the first look would be that cut.
+        """
+        now = time.monotonic()
+        readings = readings or {}
+        for zone, mask in masks.items():
+            if (
+                zone in self._flowing_since
+                or zone not in self._resumable
+                or zone not in readings  # no decoded word — see `update`
+            ):
+                continue
+            reading = readings.get(zone)
+            flowing = bool(mask) and not paused.get(zone, False)
+            age = self._first_look(
+                zone, mask, flowing, limits.get(zone, ()), reading, "rest"
+            )
+            if age is None:
+                continue
+            self._resume(zone, mask, reading, now, age, limits.get(zone, ()), "rest")
+
+    def _resume(
+        self,
+        zone: int,
+        mask: int,
+        reading: ZoneReading | None,
+        now: float,
+        age: float,
+        limits: tuple[int, ...],
+        source: str,
+    ) -> None:
+        """Start a zone's clock from a saved start. The `flow_start` of a resumed session."""
+        self._start_clock(zone, now, age)
+        self._last_mask[zone] = mask
+        if reading is not None:
+            self._last_reading[zone] = reading
+        self.journal.note(
+            "flow_resume",
+            zone=zone,
+            mask=mask,
+            limits=list(limits),
+            flowing_for=round(age, 2),
+            source=source,
+            **(
+                {
+                    "flow_percent": reading.flow_percent,
+                    "temperature_f": reading.temperature_f,
+                }
+                if reading is not None
+                else {}
+            ),
+        )
 
     def note_local_write(self, masks: dict[int, int] | None = None) -> None:
         """Record a command we just sent, so a close it causes is not ours to undo.
@@ -421,7 +638,7 @@ class ZoneCutoffDetector:
         for zone, mask in masks.items():
             if not mask or zone in self._flowing_since:
                 continue
-            self._flowing_since[zone] = now
+            self._start_clock(zone, now)
             self._last_mask[zone] = mask
             reading = readings.get(zone)
             if reading is not None:
@@ -451,7 +668,10 @@ class ZoneCutoffDetector:
                 zones=sorted(self._flowing_since),
                 reason="reconnect — durations across the gap are meaningless",
             )
+        # Not `_resumable`: a reconnect happens at every startup, before the first look at
+        # any zone, and those clocks are checked against the zone's word when it comes.
         self._flowing_since.clear()
+        self._started_wall.clear()
         self._last_mask.clear()
         self._last_reading.clear()
 
@@ -505,10 +725,33 @@ class ZoneCutoffDetector:
             is_paused = paused.get(zone, False)
             flowing = bool(mask) and not is_paused
 
+            # A zone with no reading has no decoded word yet (the caller supplies one for
+            # every word it has), so this message is not a look at it: a preset or warm-up
+            # status before the state is seeded would otherwise decline the clock unseen.
+            if (
+                zone in self._resumable
+                and zone not in self._flowing_since
+                and zone in readings
+            ):
+                age = self._first_look(
+                    zone,
+                    mask,
+                    flowing,
+                    limits.get(zone, ()),
+                    readings.get(zone),
+                    "mqtt",
+                )
+                if age is not None:
+                    self._resume(
+                        zone, mask, readings.get(zone), now, age,
+                        limits.get(zone, ()), "mqtt",
+                    )
+                    continue
+
             if flowing:
                 reading = readings.get(zone)
                 if zone not in self._flowing_since:
-                    self._flowing_since[zone] = now
+                    self._start_clock(zone, now)
                     if reading is not None:
                         self._last_reading[zone] = reading
                     self.journal.note(
@@ -556,6 +799,7 @@ class ZoneCutoffDetector:
                 continue
 
             started = self._flowing_since.pop(zone, None)
+            self._started_wall.pop(zone, None)
             was_running = self._last_mask.pop(zone, 0)
             # Popped last, so `described()` above still sees it while building the record.
             was_reading = self._last_reading.get(zone)

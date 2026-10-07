@@ -630,3 +630,11 @@ CLOUD_CHECK_COOLDOWN_SECONDS = 1800.0
 # which the *question* is worth one HTTP GET, and `connectionState` answers it definitively,
 # so a "false" trigger costs one request and reports Connected.
 CLOUD_CHECK_QUIET_SECONDS = 3 * 60 * 60.0
+
+# Endless Shower's zone clocks, saved so a Home Assistant restart mid-shower does not lose
+# them — see "Carrying a zone's clock across a Home Assistant restart" in
+# `anthem_plus/runtime_cutoff.py`. One small file per config entry in `.storage`, written a
+# few seconds after a clock starts, changes or stops (and at shutdown), and deleted with
+# the entry.
+ZONE_CLOCK_STORE_VERSION = 1
+ZONE_CLOCK_SAVE_DELAY_SECONDS = 5.0
