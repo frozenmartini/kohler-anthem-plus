@@ -2,7 +2,8 @@
 
 > Everything about the HUB's lighting subsystem: the Zigbee coordinator, the pairing
 > API, the **live-tested failure of a Philips Hue bulb on fw 2.88 and 3.13**, and the
-> **Sengled bulb that joined on fw 3.13** (2026-10-06).
+> **Sengled bulb that joined on fw 3.13** (2026-10-06), and **what the hub sends a colour bulb**
+> (2026-10-08).
 >
 > Extends [`local_api.md`](local_api.md) §5, which documents the endpoints. This file
 > documents what happens when you actually *use* them against real hardware.
@@ -116,6 +117,32 @@ the bulb itself — most likely from whether it has the Zigbee Color Control clu
 which Sengled's colour bulbs have and its white bulbs lack (inferred). A fake bulb that should
 take colour commands has to present that cluster.
 
+### The hub follows the bulb's power, not only its own commands (2026-10-07)
+
+The E21-N13A (group B) was switched at the wall, with no command from the touchscreen, app or
+API, and `LIGHT_STS` followed each change. The touchscreen showed the same. Nothing else came
+over MQTT in the window.
+
+| `LIGHT_STS` (UTC) | group B | What was done |
+|---|---|---|
+| 05:38:53.6 | `ON` | power restored at the wall, after a long time off |
+| 05:40:54.7 | `OFF` | power cut at the wall |
+| 05:41:14.6 | `ON` | power restored at the wall |
+| 05:41:34.4 | `OFF` | turned off on the touchscreen (bulb still powered) |
+
+- **Power restored → `ON`.** The bulb comes back on at power-up and rejoins, and the hub picks
+  that up without being asked.
+- **Power cut → `OFF`.** A bulb with no power sends nothing, so the hub works this out by
+  itself. How it does that is not known: it might poll, notice a failed send, or lose the
+  routing link. The delay was not measured, because the switch times were not recorded.
+- **A missing bulb is not an error.** Both `OFF` reports carry `errorstate` `"0"` and
+  `errorcode` `"0"`, exactly like a commanded off. Neither the touchscreen nor the cloud tells
+  "switched off" apart from "no power".
+
+For a fake bulb, this means the hub does track the bulb's own state, so a device that reports
+on/off should reach the touchscreen and the cloud. It also means the device has to stay
+reachable: a fake bulb that drops off the network will show as off, not as an error.
+
 ### Secured and unsecured: what sets the network mode (2026-10-07)
 
 Both bulbs were then removed and paired again from the API, reading
@@ -153,6 +180,82 @@ see §4.
 
 ---
 
+## What the hub does with a colour bulb (2026-10-07/08)
+
+A test device that presented itself as a Sengled E11-N1EA (same identity, clusters and colour
+attributes as the real bulb) was paired into group A, and every frame the hub sent it was logged.
+Everything below is from that capture and from the hub's `LIGHT_STS` over MQTT at the same time.
+
+### The coordinator is not on channel 11
+
+`get_lightcard_info` reports `"channel": 11` every time it is asked, and that is wrong for this
+hub. An active scan of all sixteen channels during a `zigbee_scan_init` window found one network
+whose beacons switched from permit-join 0 to 1 — on **channel 25**. The pairing above happened
+there. The coordinator's node descriptor gives manufacturer code `0x1049` (**Silicon Labs**) and
+server mask `0x2C41`. Channel 11 in this house is Zigbee2MQTT's. Whether `channel` means
+something else, or is simply stale, is not known.
+
+### Pairing and after
+
+- After the join: NWK_addr, Active_EP, Simple_Desc (endpoint 1) and Node_Desc requests.
+- After `save_light_settings --group A`:
+  - **Add Group `0x000A`, name `"groupA"`** — so the groups are Zigbee groups. B and C are
+    presumably `0x000B` and `0x000C` (not observed).
+  - a group **Off**;
+  - reads of Color Control `CurrentHue`, Basic `ManufacturerName` and `ApplicationVersion`;
+  - **ZDO Bind** of the bulb's On/Off cluster to the coordinator, endpoint 1;
+  - **Configure Reporting** for On/Off, minimum 1 s, maximum 20 s.
+- **The hub takes those On/Off reports as the bulb's sign of life.** When the test device
+  stopped sending them, every touchscreen action showed in `LIGHT_STS` as `ON` and then, 0.2–0.4 s
+  later, `OFF`. With reports flowing it stays `ON`.
+- The Konnect app then offers group A's brightness and colours when building a favourite.
+
+### Every command is a group broadcast
+
+The hub never addresses the bulb directly: all light commands go to the group (`0x000A` for A),
+so no bulb acknowledges them. `LIGHT_STS` is published 0.1–0.3 s before each Zigbee command.
+
+| Touchscreen | ZCL command | Values |
+|---|---|---|
+| On | Level `0x04` MoveToLevelWithOnOff — not OnOff On | level 254, transition 1.5 s |
+| Off | OnOff `0x00` Off | — |
+| Brightness | Level `0x04` MoveToLevelWithOnOff | 254, 210, 180, 150, 120, 90, 60, 30, 15, 2; transition 1.5 s ("Medium" dimming speed) |
+| Warm White | Color `0x0A` MoveToColorTemperature | 380 mireds (2632 K) |
+| Natural White (`"Neutral White"` in `LIGHT_STS`) | Color `0x0A` | 250 mireds (4000 K) |
+| Cool White | Color `0x0A` | 145 mireds (6897 K) — below the E11-N1EA's 154-mired limit |
+| Red | Color `0x06` MoveToHueAndSaturation | hue 0, saturation 254 |
+| Orange | Color `0x06` | hue 18 |
+| Yellow | Color `0x06` | hue 36 |
+| Green | Color `0x06` | hue 84 |
+| Light Blue | Color `0x06` | hue 138, **saturation 107** |
+| Blue | Color `0x06` | hue 169 |
+| Purple | Color `0x06` | hue 195 |
+| Pink | Color `0x06` | hue 245, **saturation 235** (`LIGHT_STS` says hue 218) |
+
+Colour and white commands use a 0.1 s transition and carry no brightness. Hue is ZCL's 0–254 for
+0–360°. Each colour's adjustment bar moves the hue toward the next colour up the list at full
+saturation — values seen: Pink 236/229/222, Purple 215/205, Blue 183/174, Light Blue 158/148/143,
+Green 105/100/90, Yellow 52, Orange 16, Red 4.
+
+The brightness percentages in `LIGHT_STS` are not linear in the Zigbee level: 100 % → 254,
+40 % → 60, 20 % → 15.
+
+### Three Sengled bulbs, as they present on the network
+
+Read from each bulb directly (descriptors, attribute discovery, reads):
+
+| | E11-N1EA (colour) | E21-N13A (white, 2700 K) | Z01-A19NAE26 (tunable white) |
+|---|---|---|---|
+| Zigbee | HA 1.2 (server mask `0x0000`) | 3.0 (`0x2C00`) | HA 1.2 (`0x0000`) |
+| Install code | none | yes | none (label QR is the MAC only) |
+| Endpoint 1 device | `0x0102` Color Dimmable Light | `0x0101` Dimmable Light | `0x0101` Dimmable Light |
+| Color Control | hue/sat + xy + CT (`0x19`), 154–500 mireds, 4 primaries | — | CT only (`0x10`), 153–370 mireds |
+| Other server clusters | Basic, Identify, Groups, Scenes, On/Off, Level, Metering, Diagnostics, `FC03`, `FC04` | same set without Color, with `FC01`, `FC02`, `FC11` | same set without manufacturer clusters |
+| Basic | `sengled` / `E11-N1EA`, ZCL 1 | `sengled` / `E21-N13A`, ZCL 3 | `sengled` / `Z01-A19NAE26`, ZCL 1, power source unknown |
+
+All three: manufacturer code `0x1160`, end device, MAC capability `0x8C` (mains, receiver on),
+OTA client. After joining, each broadcasts a 180 s Mgmt_Permit_Joining request.
+
 ## ❌ Bottom line (2026-08-15, Philips Hue)
 
 **A Philips Hue Zigbee 3.0 bulb could not be joined to the hub's Zigbee coordinator,
@@ -179,7 +282,7 @@ see [What would actually settle it](#7-what-would-actually-settle-it).
 | Item | Value |
 |---|---|
 | Hub | fw **2.88**, `http://<HUB_IP>/web/api/v1/device/` |
-| Coordinator | System Controller's **lighting card** — `get_lightcard_info` → `channel: 11`, `status: "Connected"`, `errorCode: null` |
+| Coordinator | System Controller's **lighting card** — `get_lightcard_info` → `channel: 11`, `status: "Connected"`, `errorCode: null` (the radio itself turned out to be on channel 25 — see [What the hub does with a colour bulb](#what-the-hub-does-with-a-colour-bulb-2026-10-0708)) |
 | Not a bridge | `connected_dev_info.lightbridge: false` — there is no separate Hue-style bridge |
 | Network mode | `connected_dev_info.zigbeeconnection: **"secured"**` |
 | Joined bulbs | `pairedlights: []`, `get_connected_light_count → {"devices": 0}` — **zero, throughout** |
@@ -433,7 +536,7 @@ to progressing further.
 | Test | Cost | Answers |
 |---|---|---|
 | **A genuine Sengled bulb** (Kohler names no model) | ~$10–15 | *Whether local pairing can ever work.* Joins → firmware whitelist, and Hue is simply out. Fails too → the pairing path is broken/gated on fw 2.88 and no bulb will join locally |
-| **Zigbee sniffer on channel 11** (spare CC2531/CC2652 + Wireshark) | ~$10–20 | *Why.* Does the hub's beacon advertise permit-join after `scan_init` (stage 1)? Does the bulb send an association request and does the hub ACK it (stage 2)? Does a transport-key follow (stage 3)? Also reveals the coordinator's EUI64, hence its module vendor |
+| **Zigbee sniffer on the coordinator's channel** (25 here, not the 11 the API reports; spare CC2531/CC2652 + Wireshark) | ~$10–20 | *Why.* Does the hub's beacon advertise permit-join after `scan_init` (stage 1)? Does the bulb send an association request and does the hub ACK it (stage 2)? Does a transport-key follow (stage 3)? Also reveals the coordinator's EUI64, hence its module vendor |
 
 The Sengled is the cheaper and more directly useful of the two. **Note the sniffer must be a
 *second* radio** — an in-use coordinator cannot sniff.
@@ -465,10 +568,11 @@ deletes the database row and leaves the bulb bound) sends an ordinary in-network
 request, factory-resetting the bulb without ever entering InterPAN mode. The Hue app's
 Bluetooth reset is better still: it touches no Zigbee coordinator at all.
 
-**Also note:** this house's Zigbee2MQTT runs on **channel 11 — the same channel as the
-Kohler coordinator**. Not a blocker, but it means a freshly reset bulb inside the Z2M mesh
-has a well-connected rival for its attention. Keep Z2M's permit-join **closed** during any
-Kohler pairing attempt.
+**Also note:** this house's Zigbee2MQTT runs on **channel 11**, which is what the hub's API
+reports for its own coordinator — but the coordinator was found on **channel 25** on
+2026-10-07 (see [What the hub does with a colour bulb](#what-the-hub-does-with-a-colour-bulb-2026-10-0708)).
+A freshly reset bulb scans every channel, so the Z2M mesh is still a rival for its attention:
+keep Z2M's permit-join **closed** during any Kohler pairing attempt.
 
 ---
 
