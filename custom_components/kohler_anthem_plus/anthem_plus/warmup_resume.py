@@ -51,9 +51,12 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Sequence
 
-# The valve's first echo lands 1.1–2.1 s after the REST call returns, and it already carries
-# `warmUpStatus`. Ten seconds is five times that, with room for a slow cloud.
-WARMUP_WINDOW_SECONDS = 10.0
+# The valve's first echo usually lands within 2 s of the REST call returning (median 0.66 s
+# over the 34 writes in the command journal, 2026-09-25 → 10-08), and it already carries
+# `warmUpStatus`. Two arrived later: 11.9 s and 13.4 s. The first was a custom shower whose
+# watcher gave up at 10 s, so its warm-up ended in the pause and nothing re-sent it (2026-10-08).
+# Twenty seconds covers both. A waiting watcher can only resume after it has seen the warm-up.
+WARMUP_WINDOW_SECONDS = 20.0
 # Corpus maximum warm-up is 69 s. If the valve is still warming up this long after the write,
 # something else is going on and this watcher should not be the thing that acts on it.
 RESUME_DEADLINE_SECONDS = 180.0
