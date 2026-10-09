@@ -112,10 +112,25 @@ Konnect app builds its light controls from it (observed 2026-10-07):
 | Sengled E11-N1EA (group A) | RGB colour | `true` | a **colour picker** with the colour choices, plus brightness |
 | Sengled E21-N13A (group B) | white only, fixed 2700 K | `false` | **brightness only** — no colour picker |
 
-Nobody sets `multicolor`: the save request carries no such field, so the hub works it out from
-the bulb itself — most likely from whether it has the Zigbee Color Control cluster (`0x0300`),
-which Sengled's colour bulbs have and its white bulbs lack (inferred). A fake bulb that should
-take colour commands has to present that cluster.
+Nobody sets `multicolor`: the save request carries no such field, and on the unsecured path the
+scan sends no QR code, so the hub cannot know the model. **It asks the bulb for its Color Control
+`CurrentHue` (`0x0300`/`0x0000`) after the save, and the answer decides** (tested 2026-10-08):
+
+| Bulb | Device type | Color Control | `CurrentHue` | `multicolor` |
+|---|---|---|---|---|
+| Sengled E11-N1EA | `0x0102` | hue/sat + xy + CT | answers | `true` |
+| Sengled Z01-A19NAE26 (tunable white) | `0x0101` | CT only | `0x86` unsupported | `false` |
+| Sengled E21-N13A | `0x0101` | none | — | `false` |
+| test device, E11 copy, device type `0x0101` | `0x0101` | hue/sat + xy + CT | answers | `true` |
+| test device, E11 copy without hue | `0x0102` | CT only | `0x86` unsupported | `false` |
+
+After the save the hub reads `CurrentHue`, then Basic `ManufacturerName` and
+`ApplicationVersion`, and nothing else: not `ModelIdentifier`, and not `ColorCapabilities`. The
+device type makes no difference.
+
+**There is no whites-only mode.** The Z01-A19NAE26 is a tunable-white bulb, and its group offers
+no colour temperature on the touchscreen or in the Konnect app, only brightness. The whites
+(Warm, Natural, Cool) come only with the colour picker.
 
 ### The hub follows the bulb's power, not only its own commands (2026-10-07)
 
@@ -132,9 +147,29 @@ over MQTT in the window.
 
 - **Power restored → `ON`.** The bulb comes back on at power-up and rejoins, and the hub picks
   that up without being asked.
-- **Power cut → `OFF`.** A bulb with no power sends nothing, so the hub works this out by
-  itself. How it does that is not known: it might poll, notice a failed send, or lose the
-  routing link. The delay was not measured, because the switch times were not recorded.
+- **Power cut → `OFF`, about a minute and a half later.** A bulb with no power sends nothing, so
+  the hub works this out by itself. The delay was measured on 2026-10-08 with the test device
+  described [below](#what-the-hub-does-with-a-colour-bulb-2026-10-0708), unplugged while group A
+  was on (one run):
+
+  | UTC | Event |
+  |---|---|
+  | 04:45:03.4 | the hub acknowledges the bulb's last On/Off report |
+  | 04:45:11.9 | the bulb's last log line; it was unplugged before 04:45:19 |
+  | 04:45:19.0 | the next report is due, and none comes |
+  | 04:46:31.1 | `LIGHT_STS` group A `OFF` |
+
+  That is 72–79 s after the power went, and 87.6 s after the last report the hub heard. The
+  hub sends the bulb nothing in between: no read, no poll. So it is probably a timeout on the
+  reports, which it configures at 1–20 s (see [Pairing and after](#pairing-and-after)). For
+  the E21-N13A at the wall the evening before, the owner saw `OFF` about 20 s after the cut
+  (by eye, not logged). That spread suggests the hub checks on a timer of its own, so the delay
+  depends on where in that cycle the power goes. More runs would show it.
+- **Back on the network in about a second, and no `LIGHT_STS` of its own.** On power-up the
+  device rejoined with its old address 1.0–1.3 s after boot, without a scan. The hub at once
+  sent it a ZDO Match_Desc_req for the IAS Zone cluster (`0x0500`), then acknowledged its first
+  report about 20 s later. The device came back off, as the hub already had it, so nothing was
+  published. Twice, with the same result.
 - **A missing bulb is not an error.** Both `OFF` reports carry `errorstate` `"0"` and
   `errorcode` `"0"`, exactly like a commanded off. Neither the touchscreen nor the cloud tells
   "switched off" apart from "no power".
@@ -199,8 +234,8 @@ something else, or is simply stale, is not known.
 
 - After the join: NWK_addr, Active_EP, Simple_Desc (endpoint 1) and Node_Desc requests.
 - After `save_light_settings --group A`:
-  - **Add Group `0x000A`, name `"groupA"`** — so the groups are Zigbee groups. B and C are
-    presumably `0x000B` and `0x000C` (not observed).
+  - **Add Group `0x000A`, name `"groupA"`** — so the groups are Zigbee groups. Group B is
+    `0x000B` (observed 2026-10-09); C is presumably `0x000C`.
   - a group **Off**;
   - reads of Color Control `CurrentHue`, Basic `ManufacturerName` and `ApplicationVersion`;
   - **ZDO Bind** of the bulb's On/Off cluster to the coordinator, endpoint 1;
@@ -237,8 +272,29 @@ Colour and white commands use a 0.1 s transition and carry no brightness. Hue is
 saturation — values seen: Pink 236/229/222, Purple 215/205, Blue 183/174, Light Blue 158/148/143,
 Green 105/100/90, Yellow 52, Orange 16, Red 4.
 
-The brightness percentages in `LIGHT_STS` are not linear in the Zigbee level: 100 % → 254,
-40 % → 60, 20 % → 15.
+The brightness percentages in `LIGHT_STS` are not linear in the Zigbee level. Seen: 100 % → 254,
+60 % → 120, 50 % → 90, 40 % → 60, 30 % → 30, 20 % → 15, 10 % → 2. The touchscreen's ten brightness
+steps are the ten levels in the table above, so 90, 80 and 70 % are presumably 210, 180 and 150.
+
+### Changing a group's settings on the touchscreen (2026-10-09)
+
+Every setting is made the same way: Settings → scroll to the group → + / − for brightness → tap
+below for colour → left / right to step through the colours and whites. The touchscreen has an
+input timeout, so changes cannot be made quickly. A test device in group B logged every frame:
+
+- **A colour or white chosen while the group is off is sent at once.** `LIGHT_STS` keeps the group
+  `OFF` with the new colour, and the bulb gets the colour command but stays off.
+- **A brightness chosen while the group is off is not sent.** `LIGHT_STS` shows it, and the level
+  goes out with the next On (`MoveToLevelWithOnOff`).
+- **A change made soon after the group went off turns it on.** Every Settings change made 9–18 s
+  after the group went off (seven of seven) turned it on: `LIGHT_STS` `ON`, then `MoveToLevelWithOnOff`,
+  and for a colour the colour command 1.4–1.9 s later. The touchscreen then leaves Settings for the
+  light page. Changes made 21 s or more after it went off (twelve) did not. So the window is about
+  20 s, probably the touchscreen still treating the group as on.
+- **Turning a group on by choosing a colour sends the On first, then the colour 1.4 s later.**
+- **A bulb's own Off report reaches `LIGHT_STS` in about 1–2 s** (1.1–2.1 s, eleven times).
+- **The Konnect app's all off turns off only lights that a favourite turned on** (owner, by
+  observation). A group turned on from its light page is left on.
 
 ### Three Sengled bulbs, as they present on the network
 
