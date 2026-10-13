@@ -210,6 +210,10 @@ MSG_HUB_SHOWER_VALVE = "SHOWER_VALVE_STS"
 MSG_HUB_STEAM = "STEAM_STS"
 MSG_HUB_MUSIC = "MUSIC_STS"
 MSG_HUB_LIGHT = "LIGHT_STS"
+# Every light group the controller reports is named `groupA`, `groupB`, ... in both MQTT and
+# REST. The prefix is how a `LIGHT_STS` attribute is told apart from anything else that
+# might one day share the message.
+LIGHT_GROUP_PREFIX = "group"
 MSG_HUB_FAVORITE = "FAVORITE_STS"
 MSG_HUB_SYSTEM = "SYSTEM_STS"
 # Carries the whole favourites list rather than a delta. Pushed after **every** create,

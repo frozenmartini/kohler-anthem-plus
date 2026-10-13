@@ -187,7 +187,46 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Status` | sensor | `Water Running`, `Warming Up`, `Idle` |
 | `Zone N Temperature` | sensor | Read-only; the controller offers no live temperature control |
 | `Zone N Outlet M` | binary sensor | Read-only outlet state as the controller sees it |
-| `Music` / `Light` / `Steam` | binary sensor | Read-only accessory state |
+| `Music` / `Steam` | binary sensor | Read-only accessory state |
+| `Light group A` / `B` / `C` | light | Read-only: shows what the hub says about each light group. See [Light groups](#light-groups) |
+
+### Light groups
+
+If the controller has lighting attached, it gets three lights, `Light group A`, `Light group B`
+and `Light group C` — one for each group the controller keeps, the same groups the touchscreen
+sets. They are **display-only**: they show what the controller last reported and follow the
+touchscreen, and that is all.
+
+* **On or off, brightness and colour** are shown as the controller reports them. A white shows
+  as a colour temperature in Kelvin; a colour shows as hue and saturation. Brightness is the
+  controller's percentage, scaled to Home Assistant's 0-255.
+* **Tapping one in Home Assistant does nothing.** There is no error and no message; the card
+  goes back to what the controller says. Kohler's cloud has no command for a light, so there is
+  nothing for Home Assistant to send. Use the touchscreen or the Konnect app.
+* **A group the controller has not reported yet reads `unavailable`** rather than guessing. All
+  three lights are always created, whether or not you use all three groups.
+* **Attributes.** `hub_group` (the controller's own name for the group), `brightness_percent`,
+  `color_name`, `error_code` and `error_state`, `multicolor` and `connectivity` (from the
+  controller's configuration; either can be empty). An `error_code` of `0` is healthy. `1136`
+  means a light listed in the group did not answer; the controller repeats it on every group
+  and keeps it until it is cleared in the controller's own web page.
+* **It is the controller's view, not the bulbs'.** The controller publishes a change a fraction
+  of a second *before* the radio command goes out, so a light can show on a moment before the
+  bulbs do. A group with two or more bulbs does not follow a wall switch, because the controller
+  ignores the individual bulb reports once a group holds more than one; it follows the
+  touchscreen only. A bulb that goes silent is turned off by the controller after a minute or
+  so. These are properties of the controller, not of this integration.
+* **A brief ON right after an OFF is held back for a second.** When the `System` switch turns
+  everything off, the controller reports each light group off, on, then off again within about
+  a second. The lights themselves just go off. So an ON that arrives within a second of an OFF
+  is held, and dropped if the OFF follows, which keeps that flash off the card and out of the
+  history. The `System` switch does the same for its lighting part, so it does not flick
+  back on either. A real ON that soon after an OFF shows up to a second late.
+
+The single `Light` binary sensor that earlier versions created is gone; Home Assistant removes
+its entity on the first load of this version. The controller's `System` switch reads on while
+any light group is on, and turning it off turns the lights off — whether a favourite, the
+touchscreen or an automation turned them on.
 
 <details>
 <summary><b>Diagnostic entities</b> — disabled or hidden by default, for protocol work rather than daily use</summary>
@@ -326,7 +365,7 @@ started.
 
 Use the controller's entities when you specifically mean *"the controller is driving this"* —
 for example, only running an automation for showers started from a favourite, or acting on
-`Music` / `Light` / `Steam`, which have no valve equivalent.
+`Music` / `Steam` or the light groups, which have no valve equivalent.
 
 A useful rule: if the automation would still make sense with the controller unplugged, it
 belongs on the valve.
@@ -952,7 +991,8 @@ Konnect app.
   the Anthem Plus touchscreen overwrites both temperature and flow, so a Home Assistant
   setpoint could not be relied on to stay put. Use `custom_shower`'s *Advanced → Flow*
   field, or `send_valve_hex`, if you need it.
-* **Music, lighting and steam are read-only.** The controller exposes them as state; driving
+* **Music, lighting and steam are read-only.** The controller exposes them as state (the
+  lights as three display-only light groups); driving
   them means activating a favourite that includes them. This is the limit of what **Konnect**
   exposes, not what the hardware can do.
 * **Which controller fronts which valve is not knowable.** Nothing on the cloud side says

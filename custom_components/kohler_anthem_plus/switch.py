@@ -28,11 +28,12 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from homeassistant.helpers.entity import EntityCategory
 
+from .blip_hold import OnBlipHold
 from .const import (
     CONF_RESTART_ON_RUNTIME_CUTOFF,
     CONF_WARMUP_AUTO_RESTORE,
@@ -545,6 +546,10 @@ class HubSystemSwitch(OptimisticSwitchMixin, KohlerControllerEntity, SwitchEntit
     ) -> None:
         super().__init__(coordinator, controller)
         self._attr_unique_id = f"{self._device_id}_system"
+        # Stop all, this switch's own off, makes the hub report the lights OFF, ON, OFF
+        # within a second. Without this the switch came back on for that moment
+        # (owner, 2026-10-13). See `blip_hold`.
+        self._light_blip = OnBlipHold(self._handle_coordinator_update)
 
     @property
     def _subsystems(self) -> dict[str, bool | None]:
@@ -558,7 +563,7 @@ class HubSystemSwitch(OptimisticSwitchMixin, KohlerControllerEntity, SwitchEntit
             "water": self._controller.water_is_running,
             "music": state.music_on,
             "steam": state.steam_on,
-            "light": state.light_on,
+            "light": self._light_blip.show(state.light_on),
         }
 
     @property
@@ -567,6 +572,16 @@ class HubSystemSwitch(OptimisticSwitchMixin, KohlerControllerEntity, SwitchEntit
         if not subsystems:
             return None
         return any(bool(v) for v in subsystems.values())
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        state = self._state
+        self._light_blip.feed(self.hass, None if state is None else state.light_on)
+        super()._handle_coordinator_update()
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._light_blip.cancel()
+        await super().async_will_remove_from_hass()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

@@ -36,6 +36,7 @@ above.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -168,6 +169,7 @@ def _controller_report(controller: Controller) -> dict[str, Any]:
         "music_on": hub.music_on,
         "steam_on": hub.steam_on,
         "light_on": hub.light_on,
+        "lights": {name: asdict(group) for name, group in hub.lights.items()},
         "favorites_count": len(controller.favorites or []),
         "active_favorite": hub.active_favorite_id is not None,
         "capabilities": {

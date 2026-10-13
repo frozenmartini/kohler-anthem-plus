@@ -102,14 +102,12 @@ async def async_setup_entry(
         # the controller's own hardware regardless of what drives the valve.
         #
         # Gated on `hub-configuration.parts`, which is the ONLY source of what hardware
-        # exists. Message arrival cannot be used: the controller emits STEAM_STS and
-        # LIGHT_STS on this system despite `parts` reporting both NotConnected — 10 and 12
-        # messages respectively — so subscribing would create entities for hardware nobody
-        # owns, permanently reading OFF.
+        # exists. Message arrival cannot be used: the controller emitted STEAM_STS on this
+        # system (10 messages) while `parts` reported it NotConnected, so subscribing would
+        # create entities for hardware nobody owns, permanently reading OFF. The light groups
+        # live in `light.py` behind the same gate.
         if attached(capabilities.music):
             entities.append(ControllerMusicSensor(coordinator, controller))
-        if attached(capabilities.light):
-            entities.append(ControllerLightSensor(coordinator, controller))
         if attached(capabilities.steam):
             entities.append(ControllerSteamSensor(coordinator, controller))
 
@@ -493,7 +491,7 @@ class ControllerAccessorySensor(KohlerControllerEntity, BinarySensorEntity):
     drives the shower, so they are unaffected by the valve-versus-controller split that
     governs the outlet entities.
 
-    All three are on/off only. The controller reports no detail on these channels, and the
+    Both are on/off only. The controller reports no detail on these channels, and the
     REST equivalents are cached: ``amplifierSettings.monoVolume`` was observed not following
     a live volume change made on the touchscreen, so a volume entity built on it would lie.
     """
@@ -526,23 +524,6 @@ class ControllerMusicSensor(ControllerAccessorySensor):
         self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller
     ) -> None:
         super().__init__(coordinator, controller, "music")
-
-
-class ControllerLightSensor(ControllerAccessorySensor):
-    """Whether the controller's lighting is on. From ``LIGHT_STS``.
-
-    **Never exercised** — no lighting is attached to the tested system, and the captured
-    ``LIGHT_STS`` messages arrive with an empty ``attributes`` array, so even the parse is
-    unverified against a system that has the hardware.
-    """
-
-    _attr_name = "Light"
-    _attr_icon = "mdi:lightbulb"
-
-    def __init__(
-        self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller
-    ) -> None:
-        super().__init__(coordinator, controller, "light")
 
 
 class ControllerSteamSensor(ControllerAccessorySensor):

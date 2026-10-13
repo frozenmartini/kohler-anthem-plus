@@ -38,6 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
+    Platform.LIGHT,
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
@@ -70,6 +71,11 @@ _REMOVED_UNIQUE_ID_SUFFIXES = (
     # with nothing to roll, the button went too. One per config entry, on the first valve
     # (or the first controller of a controller-only account).
     "_new_mqtt_capture",
+    # Step 0 of the lighting work (0.5.0): the controller's single "Light" binary sensor,
+    # which read only the first light group and was never tested against real lighting, is
+    # replaced by the three `Light group` lights (`_light_group_a`..`_c`). One per
+    # controller. No other unique id in the component ends in `_light`.
+    "_light",
 )
 
 

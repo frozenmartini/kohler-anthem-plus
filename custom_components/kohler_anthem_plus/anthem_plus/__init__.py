@@ -51,7 +51,7 @@ from .mqtt import AnthemMqttStream, Envelope
 from .journal import Journals
 from .report_log import ReportLog, format_event, format_record
 from .runtime_cutoff import ZoneCutoff, ZoneCutoffDetector, ZoneReading
-from .state import GcsPreset, GcsState, HubState, HubZone
+from .state import GcsPreset, GcsState, HubLightGroup, HubState, HubZone
 from .warmup import journal_event, restore_target, should_restore_warmup
 from .warmup_resume import Decision, Outcome, WarmupResume
 from .topology import (
@@ -112,6 +112,7 @@ __all__ = [
     "Envelope",
     "GcsPreset",
     "GcsState",
+    "HubLightGroup",
     "HubState",
     "HubZone",
     "GcsDevice",
