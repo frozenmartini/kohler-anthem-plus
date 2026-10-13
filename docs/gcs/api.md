@@ -1245,8 +1245,8 @@ report after `warmUpInProgress` clears:
 | plain `0x00`/`0x00`, no pause | 1 | a new warm-up began 14 s later — a wall restart, not a natural end |
 
 So the pause bit is present on at least one zone in **30 of 31**, and on both within 0.2 s in
-29. The watcher's rule: `warmUpInProgress` must be seen within 10 s of the write (the first
-echo lands 1.1–2.1 s after the REST call returns), else there is nothing to do; then the first
+29. The watcher's rule: `warmUpInProgress` must be seen within 20 s of the write, else there is
+nothing to do (the window was 10 s until 2026-10-08 — see below); then the first
 report with the status cleared **and** a pause bit on any zone triggers one re-send; a
 status-cleared report with masks `0x00` and no pause is a stop and abandons; unpaused outlets
 other than the warm-up's own (the masks of the last `warmUpInProgress` report) mean a person
@@ -1256,6 +1256,21 @@ warm-up's; the warm-up's own outlets still running unpaused for more than 3 s ab
 `showerwarmup` flag is never consulted — it never coincides with the valve's `warmUpStatus`
 (0 of 30 and 0 of 50 above). **This is not the withdrawn baseline**: it is per call, opt-in,
 re-sends only its own caller's words, and never delays, gates or rebuilds a write.
+
+**2026-10-08 — the first-echo window widened from 10 s to 20 s.** It was 10 s on the belief
+that the valve's first echo always lands 1.1–2.1 s after the REST call returns. Over the 34
+accepted valve writes in the command journal (2026-09-25 → 10-08) the median is 0.66 s, but two
+took longer than 10 s: **13.4 s** (2026-09-25, an all-off write, so nothing depended on it) and
+**11.9 s** (2026-10-08 01:49Z, a `custom_shower` with *No pausing warm-up* on). In that second
+one the watcher gave up at 10.05 s ("no warm-up within 10 s"), the valve's first
+`GCS_SOLO_STS` arrived 1.8 s later already saying `warmUpInProgress` (`0x07`/`0x03`), and the
+warm-up ended 28.6 s after that in its normal `0x40` pause on both zones, with nothing left
+watching to re-send. The controller's `SHOWER_VALVE_STS` showed the warm-up outlets 1.0 s
+after the write; the delay was in the valve's own report reaching the cloud. Twenty seconds
+covers both slow cases. It is deliberately not wider: the owner has seen a valve whose water is
+already warm behave differently, and the window is the time a no-warm-up shower keeps its
+watcher open. A longer window cannot cause a resume on its own; a resume still needs
+`warmUpInProgress` seen first.
 
 **What the corpus says about the valve's own warm-up, learned the same day** (31 episodes,
 2026-08-07 → 09-06): it runs 8–69 s, **ends in `0x40` on both zones with the assignment

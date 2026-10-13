@@ -476,6 +476,10 @@ What it does:
   pause itself, never on the controller's warm-up flag. It has run on one valve, the
   reference K-28212, twice on 2026-09-06 — the pause arrived 35 s and 69 s after the command
   and the shower was back on 1.2 s and 0.8 s later. Please report how it behaves on yours.
+  The integration waits up to 20 seconds after the command for the valve to report that the
+  warm-up has started. If the valve's first report takes longer than that to come through
+  Kohler's cloud, the integration treats the shower as having no warm-up and the pause ends it.
+  This is rare: the report usually arrives within a second.
 
 * ⚠️ **On an Anthem Plus system, a shower started within about two minutes of the controller
   ending a session can be cut off.** When the controller ends a session — the shower stopped
