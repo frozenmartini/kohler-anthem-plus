@@ -38,7 +38,6 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
-    Platform.LIGHT,
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
@@ -73,10 +72,19 @@ _REMOVED_UNIQUE_ID_SUFFIXES = (
     "_new_mqtt_capture",
     # Step 0 of the lighting work (0.5.0): the controller's single "Light" binary sensor,
     # which read only the first light group and was never tested against real lighting, is
-    # replaced by the three `Light group` lights (`_light_group_a`..`_c`). One per
-    # controller. No other unique id in the component ends in `_light`.
+    # replaced by the three `Light group` entities (`_light_group_a`..`_c`). One per
+    # controller. No other unique id in the component ends in `_light`, and it cannot match
+    # `_light_group_*`, which end in a letter.
     "_light",
 )
+
+# Entity domains whose registry rows of this entry are all removed. 0.5.0 created three
+# `Light group` *lights*; 0.5.1 shows the same groups as read-only binary sensors and reuses
+# their unique ids (`_light_group_a`..`_c`) in the `binary_sensor` domain, so a suffix cannot
+# tell the old rows from the new ones, but the domain can. The future Anthem Plus Lighting
+# device must take "light" off this list when it adds lights, or they would be purged at
+# every setup.
+_REMOVED_DOMAINS = ("light",)
 
 
 @callback
@@ -113,6 +121,9 @@ def _async_purge_removed_diagnostics(hass: HomeAssistant, entry: ConfigEntry) ->
         if row.unique_id.endswith(_REMOVED_UNIQUE_ID_SUFFIXES):
             registry.async_remove(row.entity_id)
             _LOGGER.info("Removed retired diagnostic entity %s", row.entity_id)
+        elif row.domain in _REMOVED_DOMAINS:
+            registry.async_remove(row.entity_id)
+            _LOGGER.info("Removed retired %s entity %s", row.domain, row.entity_id)
 
 
 async def _async_offer_old_capture_cleanup(hass: HomeAssistant) -> None:

@@ -188,34 +188,43 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Zone N Temperature` | sensor | Read-only; the controller offers no live temperature control |
 | `Zone N Outlet M` | binary sensor | Read-only outlet state as the controller sees it |
 | `Music` / `Steam` | binary sensor | Read-only accessory state |
-| `Light group A` / `B` / `C` | light | Read-only: shows what the hub says about each light group. See [Light groups](#light-groups) |
+| `Light group A` / `B` / `C` | binary sensor | Read-only on / off for each hub light group, with brightness and colour as attributes. See [Light groups](#light-groups) |
 
 ### Light groups
 
-If the controller has lighting attached, it gets three lights, `Light group A`, `Light group B`
-and `Light group C` — one for each group the controller keeps, the same groups the touchscreen
-sets. They are **display-only**: they show what the controller last reported and follow the
-touchscreen, and that is all.
+If the controller has lighting attached, it gets three binary sensors, `Light group A`,
+`Light group B` and `Light group C` — one for each group the controller keeps, the same groups
+the touchscreen sets. They are **read-only**: each reads On or Off, follows the touchscreen, and
+has nothing to switch.
 
-* **On or off, brightness and colour** are shown as the controller reports them. A white shows
-  as a colour temperature in Kelvin; a colour shows as hue and saturation. Brightness is the
-  controller's percentage, scaled to Home Assistant's 0-255.
-* **Tapping one in Home Assistant does nothing.** There is no error and no message; the card
-  goes back to what the controller says. Kohler's cloud has no command for a light, so there is
-  nothing for Home Assistant to send. Use the touchscreen or the Konnect app.
+* **Why there is nothing to switch.** Kohler's cloud has no command for a light, so a toggle
+  would promise something Home Assistant cannot do. Use the touchscreen or the Konnect app.
+  Lights you can switch from Home Assistant are planned as a separate device later, not on this
+  one.
+* **Open one for the details.** Tap the sensor to see its history and attributes. The sensor
+  keeps the controller's last values while the group is off. Every attribute is always present,
+  and empty when unknown:
+
+  | Attribute | Meaning |
+  |---|---|
+  | `hub_group` | the controller's own name for the group |
+  | `brightness_percent` | the controller's brightness percentage, as sent (it sometimes sends a value above 100) |
+  | `color_name` | the colour's name, as the controller sends it |
+  | `color_temp_kelvin` | the white's colour temperature in Kelvin, when the controller sends one |
+  | `hs_color` | `[hue in degrees, saturation in percent]`, when the controller sends a colour |
+  | `error_code`, `error_state` | the controller's last error for the group. `0` and `0` is healthy; `1136` with `1` means a light listed in the group did not answer. The controller repeats it on every group and keeps it until it is cleared in the controller's own web page |
+  | `multicolor` | whether the group's bulbs do colour, from the controller's configuration; empty if unknown |
+  | `connectivity` | the group's connectivity, from the controller's configuration; empty if unknown |
+
 * **A group the controller has not reported yet reads `unavailable`** rather than guessing. All
-  three lights are always created, whether or not you use all three groups.
-* **Attributes.** `hub_group` (the controller's own name for the group), `brightness_percent`,
-  `color_name`, `error_code` and `error_state`, `multicolor` and `connectivity` (from the
-  controller's configuration; either can be empty). An `error_code` of `0` is healthy. `1136`
-  means a light listed in the group did not answer; the controller repeats it on every group
-  and keeps it until it is cleared in the controller's own web page.
+  three sensors are always created, whether or not you use all three groups.
 * **It is the controller's view, not the bulbs'.** The controller publishes a change a fraction
-  of a second *before* the radio command goes out, so a light can show on a moment before the
-  bulbs do. A group with two or more bulbs does not follow a wall switch, because the controller
-  ignores the individual bulb reports once a group holds more than one; it follows the
-  touchscreen only. A bulb that goes silent is turned off by the controller after a minute or
-  so. These are properties of the controller, not of this integration.
+  of a second *before* the radio command goes out, so a group can read On a moment before the
+  bulbs do. A group with two or more bulbs does not follow power to a bulb, because the
+  controller ignores the individual bulb reports once a group holds more than one; it follows
+  the touchscreen only. Unplug a bulb that is on and the sensor keeps reading On; the controller
+  marks a silent bulb off only after a minute or so. These are properties of the controller,
+  not of this integration.
 * **A brief ON right after an OFF is held back for a second.** When the `System` switch turns
   everything off, the controller reports each light group off, on, then off again within about
   a second. The lights themselves just go off. So an ON that arrives within a second of an OFF
@@ -224,9 +233,9 @@ touchscreen, and that is all.
   back on either. A real ON that soon after an OFF shows up to a second late.
 
 The single `Light` binary sensor that earlier versions created is gone; Home Assistant removes
-its entity on the first load of this version. The controller's `System` switch reads on while
-any light group is on, and turning it off turns the lights off — whether a favourite, the
-touchscreen or an automation turned them on.
+its entity on the first load of this version. The controller's `System` switch reads on while any light group is
+on, and turning it off turns the lights off — whether a favourite, the touchscreen or an
+automation turned them on.
 
 <details>
 <summary><b>Diagnostic entities</b> — disabled or hidden by default, for protocol work rather than daily use</summary>
@@ -992,7 +1001,7 @@ Konnect app.
   setpoint could not be relied on to stay put. Use `custom_shower`'s *Advanced → Flow*
   field, or `send_valve_hex`, if you need it.
 * **Music, lighting and steam are read-only.** The controller exposes them as state (the
-  lights as three display-only light groups); driving
+  lights as three read-only light group sensors); driving
   them means activating a favourite that includes them. This is the limit of what **Konnect**
   exposes, not what the hardware can do.
 * **Which controller fronts which valve is not knowable.** Nothing on the cloud side says

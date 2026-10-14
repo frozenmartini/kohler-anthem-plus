@@ -8,8 +8,8 @@ report one clean OFF on the same command, so only the lights need this.
 
 An ON arriving within ``BLIP_HOLD_SECONDS`` of an OFF is held for that long and shown only
 if no OFF follows. That keeps the blip off the card and out of the history. The cost is that
-a real ON that soon after an OFF shows up to that much late. The light groups (``light.py``)
-and the System switch's lighting part (``switch.py``) each keep one.
+a real ON that soon after an OFF shows up to that much late. The light group binary sensors
+(``binary_sensor.py``) and the System switch's lighting part (``switch.py``) each keep one.
 """
 from __future__ import annotations
 
