@@ -52,6 +52,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
+from .light_board import entry as board_entry
 
 # Entry.data/options keys whose VALUES are secrets or identity. Everything else in the
 # entry is validation-relevant configuration (model choice, outlet split, units, learned
@@ -249,10 +250,24 @@ def _coordinator(
     return hass.data[DOMAIN][entry.entry_id]
 
 
+def _board_diagnostics(entry: ConfigEntry) -> dict[str, Any]:
+    """A light board: its entry data without the token, and the last state it sent.
+    The board masks its webhook in the state itself; nothing else there is secret."""
+    coordinator = getattr(entry, "runtime_data", None)
+    data = getattr(coordinator, "data", None)
+    return {
+        "kind": board_entry.KIND_LIGHT_BOARD,
+        "entry": async_redact_data(dict(entry.data), board_entry.TO_REDACT),
+        "state": data.raw if data is not None else None,
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Diagnostics from the integration card."""
+    if board_entry.is_board_entry(entry):
+        return _board_diagnostics(entry)
     return _build(_coordinator(hass, entry), "config_entry")
 
 
@@ -260,6 +275,8 @@ async def async_get_device_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
 ) -> dict[str, Any]:
     """Diagnostics from any device page — same report, whichever button was pressed."""
+    if board_entry.is_board_entry(entry):
+        return _board_diagnostics(entry)
     coordinator = _coordinator(hass, entry)
     requested_for = "unknown_device"
     for domain, identifier in device.identifiers:

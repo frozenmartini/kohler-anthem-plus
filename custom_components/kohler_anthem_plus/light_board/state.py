@@ -1,0 +1,141 @@
+"""The board's state object (``GET /state``, ``GET /events``), read defensively.
+
+The board owns the schema (the board protocol §5). This reads it the way the valve code
+reads Kohler's: a missing or mistyped field is ``None`` or empty, never an exception, so
+a board a firmware release ahead or behind still shows what it can.
+
+No Home Assistant imports, so it is tested offline.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+ROLES = ("none", "mirror", "shortcut")
+
+
+def apply_change(state: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
+    """A ``change`` event replaces each top-level key it carries, whole. No deeper
+    merging: that is the contract."""
+    return {**state, **change}
+
+
+def _dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _int(value: Any) -> int | None:
+    # bool is an int in Python, and never a number here.
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _bool(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
+class BoardState:
+    """A read-only view of one state object. ``raw`` is the object as the board sent
+    it (after the changes applied to it), for diagnostics."""
+
+    def __init__(self, raw: dict[str, Any]) -> None:
+        self.raw = raw
+
+    # -- the top-level objects --------------------------------------------- #
+    @property
+    def board(self) -> dict[str, Any]:
+        return _dict(self.raw.get("board"))
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        return _dict(self.raw.get("settings"))
+
+    @property
+    def zigbee(self) -> dict[str, Any]:
+        return _dict(self.raw.get("zigbee"))
+
+    @property
+    def light(self) -> dict[str, Any]:
+        return _dict(self.raw.get("light"))
+
+    @property
+    def hub(self) -> dict[str, Any]:
+        return _dict(self.raw.get("hub"))
+
+    @property
+    def button(self) -> dict[str, Any]:
+        return _dict(self.raw.get("button"))
+
+    @property
+    def update(self) -> dict[str, Any]:
+        return _dict(self.raw.get("update"))
+
+    # -- board ---------------------------------------------------------------- #
+    @property
+    def fw(self) -> str | None:
+        return _str(self.board.get("fw"))
+
+    @property
+    def name(self) -> str | None:
+        return _str(self.board.get("name"))
+
+    @property
+    def board_id(self) -> str | None:
+        return _str(self.board.get("id"))
+
+    @property
+    def ip(self) -> str | None:
+        return _str(self.board.get("ip"))
+
+    @property
+    def rssi(self) -> int | None:
+        return _int(self.board.get("rssi"))
+
+    @property
+    def uptime_s(self) -> int | None:
+        return _int(self.board.get("uptime_s"))
+
+    @property
+    def ota_state(self) -> str | None:
+        return _str(self.board.get("ota_state"))
+
+    # -- settings ------------------------------------------------------------- #
+    @property
+    def role(self) -> str | None:
+        return _str(self.settings.get("role"))
+
+    @property
+    def settle_ms(self) -> int | None:
+        return _int(self.settings.get("settle_ms"))
+
+    @property
+    def rearm_ms(self) -> int | None:
+        return _int(self.settings.get("rearm_ms"))
+
+    @property
+    def off_after_s(self) -> int | None:
+        return _int(self.settings.get("off_after_s"))
+
+    # -- zigbee --------------------------------------------------------------- #
+    @property
+    def joined(self) -> bool | None:
+        return _bool(self.zigbee.get("joined"))
+
+    @property
+    def short(self) -> str | None:
+        return _str(self.zigbee.get("short"))
+
+    @property
+    def channel(self) -> int | None:
+        return _int(self.zigbee.get("channel"))
+
+    @property
+    def last_rx_s(self) -> int | None:
+        return _int(self.zigbee.get("last_rx_s"))
+
+    @property
+    def ieee(self) -> str | None:
+        return _str(self.zigbee.get("ieee"))

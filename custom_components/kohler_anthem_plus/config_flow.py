@@ -60,6 +60,8 @@ from .const import (
     CONF_WATER_UNITS,
     DOMAIN,
 )
+from .light_board import entry as board_entry
+from .light_board.flow import LightBoardFlowMixin
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -87,8 +89,12 @@ def _valve_schema() -> vol.Schema:
     )
 
 
-class KohlerAnthemPlusConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Handle the Kohler Anthem Plus config flow."""
+class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN):
+    """Handle the Kohler Anthem Plus config flow.
+
+    Two kinds of entry share it: a Kohler account (``user``, signed in by hand) and a
+    light board (``zeroconf``, found on the network; ``light_board.flow``).
+    """
 
     VERSION = 1
 
@@ -108,6 +114,7 @@ class KohlerAnthemPlusConfigFlow(ConfigFlow, domain=DOMAIN):
         self._kohler_summary: str = ""
         self._kohler_reauth: bool = False
         self._kohler_topology: tuple[int, int] | None = None
+        self._board_init()
 
     # ------------------------------------------------------------------ #
     # Step 1: credentials
@@ -276,7 +283,14 @@ class KohlerAnthemPlusConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth(
         self, entry_data: dict[str, Any]
     ) -> ConfigFlowResult:
-        """The stored refresh token expired or was revoked; ask for the password again."""
+        """The stored refresh token expired or was revoked; ask for the password again.
+
+        A light board's entry has its own reauth: its token was refused, and the fix is
+        a press of the board's button, not a password."""
+        # Read from entry_data, not _get_reauth_entry(): that arrived in Core 2024.11, and
+        # the account's reauth must keep working on the older Cores it supports.
+        if entry_data.get(board_entry.DATA_KIND) == board_entry.KIND_LIGHT_BOARD:
+            return await self.async_step_board_reauth()
         self._kohler_reauth = True
         return await self.async_step_reauth_confirm()
 

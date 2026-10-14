@@ -37,6 +37,8 @@ from .blip_hold import OnBlipHold
 from .const import DOMAIN, EXPOSE_CONTROLLER_WATER_STATE
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
+from .light_board import binary_sensor as board_binary_sensor
+from .light_board import entry as board_entry
 
 
 async def async_setup_entry(
@@ -45,6 +47,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up valve diagnostics, and controller outlets where they are the only source."""
+    # A light board is its own entry: none of the account's entities below.
+    if board_entry.is_board_entry(entry):
+        await board_binary_sensor.async_setup_entry(hass, entry, async_add_entities)
+        return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[BinarySensorEntity] = []
 

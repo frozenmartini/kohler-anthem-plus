@@ -31,6 +31,7 @@ from .coordinator import (
     zone_clock_store,
 )
 from .const import DOMAIN, ISSUE_NOT_SET_UP, ISSUE_OLD_CAPTURE_FOLDER, OLD_CAPTURE_DIR
+from .light_board import entry as board_entry
 from .repairs import ASIDE_SUFFIX, inspect_old_capture_folder
 from .services import async_register_services, async_unregister_services
 
@@ -167,6 +168,11 @@ async def _async_offer_old_capture_cleanup(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Kohler Anthem Plus from a config entry."""
+    # A light board is its own entry and shares nothing below: no coordinator, no
+    # services, no update listener, no place in hass.data[DOMAIN], which means "the
+    # accounts".
+    if board_entry.is_board_entry(entry):
+        return await board_entry.async_setup_entry(hass, entry)
     _async_purge_removed_diagnostics(hass, entry)
     await _async_offer_old_capture_cleanup(hass)
     coordinator = KohlerAnthemPlusCoordinator(hass, entry)
@@ -251,6 +257,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
+    if board_entry.is_board_entry(entry):
+        return await board_entry.async_unload_entry(hass, entry)
     unload_ok = True
     if PLATFORMS:
         unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -278,7 +286,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete what the entry kept in `.storage`: Endless Shower's saved zone clocks."""
+    """Delete what the entry kept in `.storage`: Endless Shower's saved zone clocks. A light
+    board's entry kept nothing there; deleting it releases the board's claim."""
+    if board_entry.is_board_entry(entry):
+        await board_entry.async_remove_entry(hass, entry)
+        return
     await zone_clock_store(hass, entry.entry_id).async_remove()
 
 
