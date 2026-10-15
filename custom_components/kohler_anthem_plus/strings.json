@@ -52,6 +52,20 @@
     },
     "flow_title": "{name}"
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Anthem Plus Lighting",
+        "description": "{unknown_lights}",
+        "data": {
+          "mirror_lights": "Mirrors these lights"
+        },
+        "data_description": {
+          "mirror_lights": "Mirrors these lights — what the touchscreen turns on, and what the touchscreen follows. Only while the role is Mirror."
+        }
+      }
+    }
+  },
   "issues": {
     "endless_shower_not_set_up": {
       "title": "Endless Shower is waiting on your valve",

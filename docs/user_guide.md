@@ -671,6 +671,20 @@ move files you want to keep first.
 > but the files this integration wrote; if anything else is in there, or the delete cannot
 > finish, the card says so and nothing of yours is touched.
 
+### Light boards: Mirror
+
+An Anthem Plus Lighting board joins the controller's Zigbee network as a light in one of its
+light groups, and is its own device in Home Assistant. In the **Mirror** role (the board's
+**Role** setting) it keeps that group and your real lights in step: what the touchscreen does
+to the group, Home Assistant does to the lights, and when the lights change some other way — a
+wall switch, a scene, an automation — the touchscreen follows. Pick the lights under the
+board's **Configure → Mirrors these lights**; saving reloads the board. Nothing happens in
+either direction while the role is not Mirror, or while the list is empty. Use one board per
+light group. A light that goes unavailable (a wall switch that cuts its power) counts as off.
+After a Home Assistant restart the board waits for lights that have not loaded yet, so the touchscreen
+does not flicker off and on; a saved light that Home Assistant no longer knows is named in
+**Configure** so you can remove it.
+
 ## Requirements
 
 * Home Assistant **2024.4** or later
@@ -711,9 +725,10 @@ remain exactly `kohler_anthem_plus`.
 Temperature and water units are read from your Konnect account, not chosen here — set them in
 the Konnect app and they follow.
 
-There is no Configure dialog — every setting that can change after setup is an entity on the
-device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), where automations and
-dashboards can reach it too.
+The Kohler account has no Configure dialog — every setting that can change after setup is an
+entity on the device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), where automations
+and dashboards can reach it too. A light board's entry has one, for its Mirror (see
+*Light boards: Mirror*).
 
 ### Diagnostics
 

@@ -22,8 +22,15 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant import data_entry_flow
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -61,7 +68,7 @@ from .const import (
     DOMAIN,
 )
 from .light_board import entry as board_entry
-from .light_board.flow import LightBoardFlowMixin
+from .light_board.flow import LightBoardFlowMixin, LightBoardOptionsFlow
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -104,6 +111,21 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     # latent bug besides: saving it replaced the entry's options wholesale with its single
     # key, which would have wiped the stored warmup keys the moment anyone used Configure.
     # The entities that persist to `entry.options` still do; only the dialog is gone.
+    # A light board's entry has one (Mirrors these lights: one key, nothing to wipe); the
+    # account entry still has none.
+
+    @classmethod
+    @callback
+    def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        return board_entry.is_board_entry(config_entry)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        # Raises for the account too, for a Core that never asks the method above.
+        if board_entry.is_board_entry(config_entry):
+            return LightBoardOptionsFlow()
+        raise data_entry_flow.UnknownHandler
 
     # Attribute names are deliberately prefixed. Home Assistant's ConfigFlow base class
     # defines read-only properties such as `_reauth_entry_id`, and assigning to one raises

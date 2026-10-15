@@ -255,6 +255,32 @@ class BoardApi:
         leaves every other setting as it is (the board protocol §6.3)."""
         await self._request("PUT", "/settings", body=dict(changes))
 
+    async def light(
+        self,
+        *,
+        on: int,
+        level: int | None = None,
+        ct: int | None = None,
+        hs: tuple[int, int] | None = None,
+        xy: tuple[int, int] | None = None,
+    ) -> dict[str, Any]:
+        """``POST /light`` (the board protocol §6.1): what the mirrored lights are now, so
+        the hub shows it. Only the keys given; the board leaves the rest as they are.
+
+        Returns the answer: ``{"ok": false, "ignored": …}`` inside the board's echo window
+        after a hub command is an answer, not an error. An error status raises
+        ``BoardApiError`` as every other call does."""
+        body: dict[str, Any] = {"on": on}
+        if level is not None:
+            body["level"] = level
+        if ct is not None:
+            body["ct"] = ct
+        if hs is not None:
+            body["hs"] = list(hs)
+        if xy is not None:
+            body["xy"] = list(xy)
+        return await self._request("POST", "/light", body=body)
+
     async def zigbee_pair(self) -> None:
         """Start network steering now, inside the hub's own pairing window."""
         await self._request("POST", "/zigbee/pair")

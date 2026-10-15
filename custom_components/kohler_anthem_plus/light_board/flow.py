@@ -14,6 +14,9 @@ entry, the only place it lives.
   10 s, which clears its claim and nothing else, then Submit claims it again.
 
 Discovery never finishes a flow by itself: the confirm step is always shown.
+
+**Configure** on a board entry (``LightBoardOptionsFlow``) has one field, "Mirrors these
+lights" (``mirror.Mirror``). The account entry has no Configure.
 """
 
 from __future__ import annotations
@@ -21,10 +24,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+import voluptuous as vol
 from awesomeversion import AwesomeVersion
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsFlow
 from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
 from . import entry as board_entry
 from .api import API_VERSION, DEFAULT_PORT, BoardApi, BoardApiError
@@ -235,3 +241,53 @@ def _instance_name(discovery_info: ZeroconfServiceInfo) -> str:
     if suffix and name.endswith(suffix):
         name = name[: -len(suffix)]
     return name.strip()
+
+
+class LightBoardOptionsFlow(OptionsFlow):
+    """Configure on a board entry: "Mirrors these lights", the board's one option.
+
+    Saving a changed list reloads the entry, which builds a new Mirror with it. The entry has
+    no update listener (see ``entry``), so the flow schedules the reload itself, after it
+    has written the options: the reload may start running at once, and must read the new
+    list. A plain ``OptionsFlow``: Core's reloading variant would raise the board's oldest
+    Core above ``MIN_CORE_VERSION``. The options hold this one key only.
+    """
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        key = board_entry.OPT_MIRROR_LIGHTS
+        if user_input is not None:
+            ids = [eid for eid in user_input.get(key) or [] if isinstance(eid, str)]
+            changed = self.hass.config_entries.async_update_entry(
+                self.config_entry, options={key: ids}
+            )
+            # Only a changed list needs a new Mirror (``async_update_entry`` says so).
+            if changed:
+                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)  # RELOAD
+            return self.async_create_entry(title="", data={key: ids})
+
+        current = self.config_entry.options.get(key)
+        # A saved id that Home Assistant no longer knows (no registry entry, no state) is
+        # named, so the user can remove it. Nothing is dropped here.
+        registry = er.async_get(self.hass)
+        unknown = [
+            eid for eid in current or []
+            if isinstance(eid, str) and registry.async_get(eid) is None
+            and self.hass.states.get(eid) is None
+        ]
+        note = (
+            "Home Assistant no longer knows these saved lights. Remove them from the "
+            f"list if they are gone for good: {', '.join(unknown)}."
+            if unknown else ""
+        )
+        schema = vol.Schema(
+            {
+                vol.Optional(key, default=list(current or [])): EntitySelector(
+                    EntitySelectorConfig(domain="light", multiple=True)
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="init", data_schema=schema, description_placeholders={"unknown_lights": note}
+        )

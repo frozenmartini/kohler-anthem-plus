@@ -14,6 +14,10 @@ HA owns the board's one device card and its entities, fed by the board's event s
 (``coordinator.BoardCoordinator``). The stream runs as the entry's background task, so
 unloading the entry ends it.
 
+The entry's one option, "Mirrors these lights" (``OPT_MIRROR_LIGHTS``), is set in its
+options flow (``flow.LightBoardOptionsFlow``), which reloads the entry itself on save:
+still no update listener. The ``mirror.Mirror`` built here reads it once.
+
 Deleting the entry releases the claim (``POST /release``), best effort: the entry is
 removed even when the board is off, and holding the board's button for 10 s clears the
 claim later.
@@ -30,6 +34,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import DEFAULT_PORT, BoardApi, BoardApiError
 from .coordinator import BoardCoordinator
+from .mirror import Mirror
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -43,6 +48,9 @@ DATA_TOKEN = "token"
 DATA_BOARD_ID = "board_id"
 DATA_MAC = "mac"
 DATA_NAME = "name"
+
+# Config-entry *option*, not data: the light entity ids the board mirrors (default none).
+OPT_MIRROR_LIGHTS = "mirror_lights"
 
 # For diagnostics: what never leaves Home Assistant.
 TO_REDACT = {DATA_TOKEN}
@@ -75,6 +83,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unavailable until the stream or a poll brings a state."""
     coordinator = BoardCoordinator(hass, entry, board_api(hass, entry))
     entry.runtime_data = coordinator
+    # Before the stream starts, so the first state finds it.
+    mirror = Mirror(hass, coordinator, entry)
+    coordinator.mirror = mirror
+    await mirror.async_start()
+    entry.async_on_unload(mirror.async_stop)
     entry.async_create_background_task(
         hass, coordinator.stream.run(), f"light board {entry.title} events"
     )

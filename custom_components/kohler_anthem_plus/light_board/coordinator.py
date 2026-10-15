@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -30,6 +30,9 @@ from ..const import DOMAIN
 from .api import BoardApi, BoardApiError
 from .state import BoardState
 from .stream import BoardStream
+
+if TYPE_CHECKING:
+    from .mirror import Mirror
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,6 +104,9 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         # Set at unload: a loss that lands afterwards must not start a reauth for an
         # entry that is gone.
         self._closed = False
+        # Set by ``entry`` after this is built: the Mirror needs the coordinator, and it
+        # hears every state and every loss from here.
+        self.mirror: Mirror | None = None
 
     @callback
     def async_close(self) -> None:
@@ -121,6 +127,10 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         state = BoardState(raw)
         self._sync_version(state.fw)
         self.async_set_updated_data(state)
+        # After the entities: the Mirror decides at once, never raises, and leaves its
+        # calls to a task.
+        if self.mirror is not None:
+            self.mirror.on_state(state)
 
     @callback
     def _on_lost(self, err: BoardApiError) -> None:
@@ -130,6 +140,9 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         if self.last_update_success:
             self.last_update_success = False
             self.async_update_listeners()
+        if self.mirror is not None:
+            # The next state is a reconnect: the Mirror compares the lights with the board.
+            self.mirror.on_lost()
         if err.code in _TOKEN_REFUSED and not self._closed:
             # Core starts at most one reauth flow per entry; a second call while one is
             # open does nothing.

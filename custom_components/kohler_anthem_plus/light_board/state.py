@@ -139,3 +139,70 @@ class BoardState:
     @property
     def ieee(self) -> str | None:
         return _str(self.zigbee.get("ieee"))
+
+    # -- hub: what the hub has asked for (the Mirror reacts to ``seq``) ---------- #
+    @property
+    def hub_seq(self) -> int | None:
+        return _int(self.hub.get("seq"))
+
+    @property
+    def hub_on(self) -> int | None:
+        return _int(self.hub.get("on"))
+
+    @property
+    def hub_level(self) -> int | None:
+        return _int(self.hub.get("level"))
+
+    @property
+    def hub_mode(self) -> int | None:
+        return _int(self.hub.get("mode"))
+
+    @property
+    def hub_ct(self) -> int | None:
+        return _int(self.hub.get("ct"))
+
+    @property
+    def hub_hue(self) -> int | None:
+        return _int(self.hub.get("hue"))
+
+    @property
+    def hub_sat(self) -> int | None:
+        return _int(self.hub.get("sat"))
+
+    @property
+    def hub_x(self) -> int | None:
+        return _int(self.hub.get("x"))
+
+    @property
+    def hub_y(self) -> int | None:
+        return _int(self.hub.get("y"))
+
+    # -- light: the fake bulb's own attributes --------------------------------- #
+    @property
+    def light_on(self) -> int | None:
+        return _int(self.light.get("on"))
+
+    @property
+    def light_level(self) -> int | None:
+        return _int(self.light.get("level"))
+
+    @property
+    def light_mode(self) -> int | None:
+        return _int(self.light.get("mode"))
+
+    @property
+    def light_ct(self) -> int | None:
+        return _int(self.light.get("ct"))
+
+    @property
+    def light_hue(self) -> int | None:
+        return _int(self.light.get("hue"))
+
+    @property
+    def light_sat(self) -> int | None:
+        return _int(self.light.get("sat"))
+
+    @property
+    def light_by(self) -> str | None:
+        """Who set the light last: ``hub``, ``ha``, ``self`` or ``restore``."""
+        return _str(self.light.get("by"))

@@ -251,14 +251,18 @@ def _coordinator(
 
 
 def _board_diagnostics(entry: ConfigEntry) -> dict[str, Any]:
-    """A light board: its entry data without the token, and the last state it sent.
-    The board masks its webhook in the state itself; nothing else there is secret."""
+    """A light board: its entry data without the token, its options (the mirrored
+    lights' entity ids), the last state it sent, and what its Mirror remembers. The board
+    masks its webhook in the state itself; nothing else there is secret."""
     coordinator = getattr(entry, "runtime_data", None)
     data = getattr(coordinator, "data", None)
+    mirror = getattr(coordinator, "mirror", None)
     return {
         "kind": board_entry.KIND_LIGHT_BOARD,
         "entry": async_redact_data(dict(entry.data), board_entry.TO_REDACT),
+        "options": async_redact_data(dict(entry.options), board_entry.TO_REDACT),
         "state": data.raw if data is not None else None,
+        "mirror": mirror.diagnostics() if mirror is not None else None,
     }
 
 
