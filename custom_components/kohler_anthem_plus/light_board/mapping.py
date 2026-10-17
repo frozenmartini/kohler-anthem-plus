@@ -14,6 +14,9 @@ so they are tested offline.
   in the shape of a ``POST /light`` body (``hub_to_target``), and a change within the
   tolerances of it is an echo. The tolerances cover a light that reports percent (level
   120 comes back as 119–122) and the hub's ten brightness steps, so no table is needed.
+* **The Shortcut switch's attributes** (``press_attributes``): the press count, who
+  released the last press, and the tap's brightness and colour, read from the hub object
+  through ``hub_to_service`` as if for a light that takes every colour mode.
 
 A light is read through anything **State-like**: an object with ``.state`` (a string) and
 ``.attributes`` (a mapping), as HA's ``State`` is. Nothing here raises on junk input: a
@@ -23,6 +26,7 @@ value of the wrong type or out of range is left out.
 from __future__ import annotations
 
 import math
+import types
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -278,3 +282,36 @@ def _near(a: Any, b: Any, tolerance: int) -> bool:
     if first is None or second is None:
         return True
     return abs(first - second) <= tolerance
+
+
+# --------------------------------------------------------------------------- #
+# The Shortcut switch
+# --------------------------------------------------------------------------- #
+# A State-like light that takes every colour mode and gives no kelvin range: the tap's
+# colour is shown as the hub sent it, unclamped, because there is no light to clamp to.
+_ANY_LIGHT = types.SimpleNamespace(
+    state="on", attributes={"supported_color_modes": ["color_temp", "hs", "xy"]}
+)
+
+
+def press_attributes(button: Mapping | Any, hub: Mapping | Any) -> dict[str, Any]:
+    """The Shortcut switch's attributes, from the board's ``button`` and ``hub`` objects.
+
+    ``press`` (the count since the board started) and ``released_by`` (``ha``, ``hub``,
+    ``timeout``) from the button; ``brightness`` and one of ``color_temp_kelvin``,
+    ``hs_color``, ``xy_color`` from what the touchscreen last sent, in the units a light
+    takes. They follow the hub object as it is now, not a copy kept from the press: a
+    change while the press is held is part of that press. When the hub last said Off, or
+    has no usable ``on``, there are no light values. A key is present only when its value
+    is known, and junk never raises.
+    """
+    button = button if isinstance(button, Mapping) else {}
+    data: dict[str, Any] = {}
+    press = button.get("press")
+    if isinstance(press, int) and not isinstance(press, bool):
+        data["press"] = press
+    released_by = button.get("release_by")
+    if isinstance(released_by, str) and released_by:
+        data["released_by"] = released_by
+    data.update(hub_to_service(hub, _ANY_LIGHT)[1])  # ATTRS:hub
+    return data

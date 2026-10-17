@@ -12,7 +12,8 @@ Core 2026.12 that may not be combined with an update listener.
 
 HA owns the board's one device card and its entities, fed by the board's event stream
 (``coordinator.BoardCoordinator``). The stream runs as the entry's background task, so
-unloading the entry ends it.
+unloading the entry ends it. In role Shortcut the device also carries the Shortcut switch
+(``light_board/switch.py``), available only in that role.
 
 The entry's one option, "Mirrors these lights" (``OPT_MIRROR_LIGHTS``), is set in its
 options flow (``flow.LightBoardOptionsFlow``), which reloads the entry itself on save:
@@ -62,6 +63,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 
 

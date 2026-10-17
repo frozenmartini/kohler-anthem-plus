@@ -53,6 +53,7 @@ from .coordinator import (
 )
 from .entity import KohlerControllerEntity, KohlerValveEntity
 from .light_board import entry as board_entry
+from .light_board import switch as board_switch
 from .select import OptimisticOptionMixin
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,8 +65,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up a switch per outlet, per zone, when the account has a valve."""
-    # A light board is its own entry and has no switches: none of the account's.
+    # A light board is its own entry: its Shortcut switch, none of the account's.
     if board_entry.is_board_entry(entry):
+        await board_switch.async_setup_entry(hass, entry, async_add_entities)
         return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SwitchEntity] = []

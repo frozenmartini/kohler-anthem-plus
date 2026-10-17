@@ -206,3 +206,20 @@ class BoardState:
     def light_by(self) -> str | None:
         """Who set the light last: ``hub``, ``ha``, ``self`` or ``restore``."""
         return _str(self.light.get("by"))
+
+    # -- button (the Shortcut role) ------------------------------------------ #
+    @property
+    def held(self) -> bool | None:
+        """A press is pushed and not yet released. Always false outside the Shortcut
+        role."""
+        return _bool(self.button.get("held"))
+
+    @property
+    def press(self) -> int | None:
+        """Presses since the board started; frozen outside the Shortcut role."""
+        return _int(self.button.get("press"))
+
+    @property
+    def release_by(self) -> str | None:
+        """Who released the last press: ``ha``, ``hub``, ``timeout``, or ``none``."""
+        return _str(self.button.get("release_by"))

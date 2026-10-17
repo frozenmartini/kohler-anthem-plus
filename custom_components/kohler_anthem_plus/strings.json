@@ -97,6 +97,11 @@
           "shortcut": "Shortcut"
         }
       }
+    },
+    "switch": {
+      "shortcut": {
+        "name": "Shortcut"
+      }
     }
   }
 }

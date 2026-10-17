@@ -685,6 +685,32 @@ After a Home Assistant restart the board waits for lights that have not loaded y
 does not flicker off and on; a saved light that Home Assistant no longer knows is named in
 **Configure** so you can remove it.
 
+### Light boards: Shortcut
+
+In the **Shortcut** role the board's light group is a button on the touchscreen, not a light.
+Tapping it on turns the board's **Shortcut** switch on; the switch turns off when the press is
+released. Start an automation with a **State** trigger on the Shortcut switch, from **Off** to
+**On**. Avoid the device page's "Shortcut turned on" trigger: it also fires when the switch comes
+back from unavailable (the board restarted or lost Wi-Fi) while a press is still held, which runs
+the automation again for the same tap.
+
+The automation can treat the tile in one of two ways:
+
+* **As a button:** the automation runs on Off → On and, as its last action, turns the Shortcut
+  switch off. That releases the press and clears the tile (a later board firmware makes the tile
+  blink twice first).
+* **As a switch:** the tile stays on until it is tapped off on the touchscreen, which turns the
+  switch off. The automation adds a second State trigger, from **On** to **Off**.
+
+The board's **Release after** setting releases a press on its own after that many seconds, 0 for
+never; set it to 0 for either way on today's firmware. The `released_by` attribute says who
+released the last press: `ha`, `hub` (the touchscreen) or `timeout`, and `none` until the first
+release since the board started. The switch also carries `press` (a count since the board
+started) and the tap's `brightness` and colour (`color_temp_kelvin`, `hs_color` or `xy_color`).
+The brightness and colour are gone once the touchscreen turns the tile off, so read them on the
+Off → On trigger. Turning the switch on from Home Assistant does nothing, and it is unavailable
+while the board is in another role.
+
 ## Requirements
 
 * Home Assistant **2024.4** or later

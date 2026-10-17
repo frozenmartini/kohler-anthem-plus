@@ -285,6 +285,24 @@ class BoardApi:
         """Start network steering now, inside the hub's own pairing window."""
         await self._request("POST", "/zigbee/pair")
 
+    async def button_release(self) -> bool:
+        """``POST /button/release`` (the board protocol §6.2): Home Assistant says the
+        shortcut has run, and the board reports Off so the touchscreen clears.
+
+        ``True`` when a press was held and is now released. ``False`` for ``409
+        no_press``: there was nothing to release, because the board's own timeout or the
+        touchscreen got there first. That is a fact, not a refusal, so an automation that
+        releases at its last step does not fail on it. Every other error raises
+        ``BoardApiError`` as every other call does (``wrong_role`` outside the Shortcut
+        role, ``zigbee_busy`` …)."""
+        try:
+            await self._request("POST", "/button/release")
+        except BoardApiError as err:
+            if err.code == "no_press":  # NO_PRESS
+                return False
+            raise
+        return True
+
     async def reboot(self) -> None:
         await self._request("POST", "/reboot")
 

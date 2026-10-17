@@ -51,6 +51,10 @@ _COMMAND_ERRORS = {
     "busy": "is installing an update. Try again when it is done",
     "storage": "could not save the change. Nothing was changed",
     "not_found": "does not know this command. Its firmware may be too old",
+    "rejoining": "is rejoining its saved network. Erase it to pair it with another hub",
+    "already_joined": "is already joined to a hub. Erase it to pair it with another",
+    "wrong_role": "is not in the role this needs",
+    "no_press": "has no press to release",
 }
 
 
@@ -167,12 +171,12 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         call: Callable[[], Awaitable[Any]] | Awaitable[Any],
         *,
         errors: dict[str, str] | None = None,
-    ) -> None:
-        """Run one command: a call to make, or one already made. A refusal is the
-        user's to see, so it raises. ``errors`` gives a command its own words for a
-        code."""
+    ) -> Any:
+        """Run one command: a call to make, or one already made, and return what the
+        call returns. A refusal is the user's to see, so it raises. ``errors`` gives a
+        command its own words for a code."""
         try:
-            await (call() if callable(call) else call)
+            return await (call() if callable(call) else call)
         except BoardApiError as err:
             reason = (errors or {}).get(err.code) or _COMMAND_ERRORS.get(
                 err.code, f"refused it ({err.code})"
