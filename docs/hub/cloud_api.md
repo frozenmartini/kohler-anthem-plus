@@ -87,7 +87,7 @@ Legend: **[LIVE]** = exercised live this session; **[STATIC]** = derived from th
 
 | Purpose | Method + Path | Body model (§3) | Verified |
 |---|---|---|---|
-| **Simple start** (default shower on/off) | `POST …/valvecontrol` | `ValveControl` (`valveOnOff`) | [STATIC] |
+| **Simple start** (default shower on/off) | `POST …/valvecontrol` | `ValveControl` (`valveOnOff`) | **[LIVE]** `ON` — 2026-10-06, the integration's Anthem Plus Shower switch, accepted; `OFF` — [case study 3](../case_studies/03_both_ceilings_at_15_minutes.md), 2026-08-18 |
 | **Default steam** on/off | `POST …/steamcontrol` | `ValveControl` (`steamOnOff`) | [STATIC] |
 | **Favourite start/stop** | `POST …/favorite/control` | `FavouriteControl` | **[LIVE] 200** |
 | **Create favourite** | `POST …/favorite` | `Favourite` (no `id`) | **[LIVE] 201** |
@@ -578,7 +578,7 @@ rest_command:
     payload: '{"deviceId":"gcs-sious0103D","sku":"HUB","tenantId":"{{ states(''sensor.kohler_tenant'') }}"}'
 
   # Simple start = turn the Hub's DEFAULT shower on/off (valveOnOff). No temp/flow/outlet
-  # (the Hub uses its own stored default zone config). [STATIC — not live-tested this session]
+  # (the Hub uses its own stored default zone config). [LIVE — ON 2026-10-06 (the Anthem Plus Shower switch, accepted), OFF case study 3, 2026-08-18]
   hub_simple_start_on:
     url: "https://api-kohler-us.kohler.io/platform/api/v1/commands/hub/valvecontrol"
     method: POST
@@ -622,13 +622,13 @@ curl -s -X POST "https://api-kohler-us.kohler.io/platform/api/v1/commands/hub/st
   -H "Content-Type: application/json" \
   -d '{"deviceId":"gcs-sious0103D","sku":"HUB","tenantId":"'$OID'"}'
 
-# SIMPLE START = default shower ON (valveOnOff). [STATIC — not live-tested]
+# SIMPLE START = default shower ON (valveOnOff). [LIVE — 2026-10-06, accepted]
 curl -s -X POST "https://api-kohler-us.kohler.io/platform/api/v1/commands/hub/valvecontrol" \
   -H "Authorization: Bearer $KOHLER_TOKEN" -H "Ocp-Apim-Subscription-Key: 429ecb1d0b5e4258aa0a2bfadd82a493" \
   -H "Content-Type: application/json" \
   -d '{"deviceId":"gcs-sious0103D","sku":"HUB","tenantId":"'$OID'","valveOnOff":"ON"}'
 
-# SIMPLE START = default shower OFF
+# SIMPLE START = default shower OFF  [LIVE — case study 3, 2026-08-18]
 curl -s -X POST "https://api-kohler-us.kohler.io/platform/api/v1/commands/hub/valvecontrol" \
   -H "Authorization: Bearer $KOHLER_TOKEN" -H "Ocp-Apim-Subscription-Key: 429ecb1d0b5e4258aa0a2bfadd82a493" \
   -H "Content-Type: application/json" \
