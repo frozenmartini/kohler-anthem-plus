@@ -272,7 +272,10 @@ when the **session-end** timer fired and zeroed everything. One clock, not two.
 
 ### 6c. ⭐ A shower started inside the two minutes is cleared too
 
-**Added 2026-10-07.** Once the session-end clock is running, **nothing started in the meantime
+**Added 2026-10-07. Not seen again since 2026-10-07** (owner, 2026-10-19), so the user guide no
+longer lists it as a limitation; this section keeps the two runs it was seen in.
+
+Once the session-end clock is running, **nothing started in the meantime
 cancels it** — not water sent straight to the valve, and not water resumed by hand. When it
 fires, its `00/00` clears whatever is running, with no command from anyone.
 

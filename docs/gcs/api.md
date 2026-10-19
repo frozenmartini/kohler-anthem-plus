@@ -494,7 +494,7 @@ more restrictive one wins.**
 
 **A preset's `time` cannot exceed the hardware gate.** Set a preset above `maximumRunTime` and
 the valve clamps the session to `maximumRunTime` anyway. Set it below — as this install
-currently is — and the preset stops the shower first, well short of a limit the valve would
+was on 2026-08-17 — and the preset stops the shower first, well short of a limit the valve would
 happily have allowed.
 
 ##### The observation that forced this
@@ -533,7 +533,7 @@ Tested directly on 2026-08-17, in both directions:
 
 | action | `time` after |
 |---|---|
-| Change the **default outlet** in the Konnect app | **unchanged at 1800** — the app rewrote the preset's outlet flags and sent the existing timer straight back |
+| Change the **default outlet** in the Konnect app | **1800** — the app rewrote the preset's outlet flags and wrote `1800`. This test started from 1800, so it could not tell "kept" from "reset"; on 2026-10-19 a default-temperature change in the app replaced a stored `3600` with `1800` (*Preset 1 is a stored template*, below) |
 | `writepreset` with an explicit `"time": "3600"` | **3600** — applied, confirmed by read-back and by the device's own `GCS_PRESET_STS` push |
 
 So the field is neither derived nor protected. It is a plain stored value, and no app-side or
@@ -541,18 +541,44 @@ device-side path makes it follow `maximumRunTime`. An earlier revision of this s
 "rewriting the preset is what re-syncs it" — **wrong in both directions**: a rewrite does not
 re-sync, and a deliberate `time` write does not need to rewrite anything else.
 
-##### ⚠️ Preset 1 is invisible, so nobody can fix its timer by hand
+##### ⚠️ Preset 1 is a stored template — its timer is never used
 
 Preset 1 is hidden from the owner in **both** the first-generation touchscreen and the Konnect
-app. Its timer is whatever the setup wizard stored when the preset was created, and there is no
-interface anywhere that shows or edits it.
+app, and there is no interface anywhere that shows or edits its timer. That is not an oversight
+to be fixed: **nothing Kohler ships ever runs preset 1 as a preset.** The valve has no function
+that stores the default outlets inside the valve itself, so Kohler keeps them in preset 1,
+"Default shower", as a settings store. Starting the default shower reads the outlets saved there
+and sends them as a direct write (`solowritesystem`, `presetOrExperienceId` `0`), with no timer.
+Every preset record must carry a `time`, so preset 1 is saved with the factory `1800` — and that
+value is never read. It is a leftover of storing the default as a preset (the hardware's
+architecture limit), not a limit anything enforces.
 
-That is why the integration normalises it — see
-[**§1a — the integration sets preset 1's timer once at setup**](#the-integration-sets-preset-1s-timer-once-at-setup).
-Presets 2-10 are left strictly alone: they are visible and editable in the app, their timers are
-the owner's choice, and on the first-generation touchscreen that same value is the **countdown
-displayed during a run** (it clears when the preset id clears). Preset 1 has no countdown to
-affect, being outside that system entirely.
+| Finding | Evidence |
+|---|---|
+| Preset 1 lives on the **GCS** (the valve), and carries a `time` | every `GCS_PRESET_STS` comes from the GCS device; the Anthem Plus hub never sends one |
+| It is created at setup with the factory `1800` | in the logs files, 2026-08-14 the factory reset wiped it (`time 0`) and 2026-08-15 it was recreated with `time 1800`, `maxRun 1800`, before the hub's first message |
+| Its `time` never follows `maximumRunTime` | 21 `maximumRunTime` changes between 2026-08-13 and 08-20; preset 1 moved only at the reset, at setup and at one deliberate `writepreset` (2026-08-17). The `writeoutletconfig` test (900/1800/3600 on six outlets, 2026-08-17) produced no preset push |
+| When preset 1 *is* run as a preset, its timer bites | 2026-08-17, two runs with `presetOrExperienceId` `1`, both paused (`0x40`) at 30:00 with all six outlets at `3600` (the two runs above) |
+| **Nothing Kohler ships runs it as a preset** | 335 shower starts in the logs files: `presetOrExperienceId` `1` appears only after an acknowledged cloud command (11 starts — this integration's Shower switch and the August API tests). From 2026-09-25, 25 starts with no command of ours and no hub lead, all `0` |
+| The Konnect app's Start reads preset 1 as a template | decompile of Konnect 3.0.1: `Pi/A.java:472` defaults the preset to `"1"`; `Pi/A.java:787` builds `solowritesystem` from preset 1's outlets plus the on-screen temperature and flow; `p315jj/h.java:1913-1918` hides id `1` from every preset list |
+| **Simple Start** on the app's valve card does the same | pressed 2026-10-19 on the valve's card: `presetOrExperienceId` `0` throughout, warm-up first, then zone 2 outlet 1 — exactly preset 1's outlets (`Valve1 0184c8` none, `Valve2 0584c8` outlet 1) |
+| Preset 1 is where the app saves the default settings | the default temperature was set to 103 °F in the Konnect app on 2026-10-19: preset 1 was rewritten (`0189c8` / `0589c8`, 39.3 °C) with `time 1800`, alongside `defaultOutletTemperature 393` on all six outlets. A temperature change was the only one tested; whether a changed default outlet rewrites the words the same way was not |
+| The hub's **Simple Start** is a different thing | the Anthem Plus card's button of the same name (`ANTHEM_HUB_POST_SIMPLE_START_STOP_API` in 3.0.1): `hub/valvecontrol {valveOnOff}`, the hub's own default; [case study 2](../case_studies/02_hub_commanded_shower_15min.md) shows `presetOrExperienceId` `0` |
+
+Limits: the decompile is 3.0.1, and the phone app is a newer build. Simple Start (End Shower while
+running) is on both the valve's card and the Anthem Plus card, and they send different commands;
+the valve card's button is known from the wire, the hub card's from the decompile. The first-generation touchscreen is known only by its effect on the wire. One
+hub-started shower was checked.
+
+So **the Shower switch used to be the one thing that ran preset 1 as a preset** (the activation
+call, `controlpresetorexperience {preset 1, On}`), which woke the 1800 s timer — 30 minutes on a
+factory-setup install. See
+[**What the integration does with preset 1**](#what-the-integration-does-with-preset-1) below.
+
+Presets 2-10 are different: they are visible and editable in the app, their timers are the
+owner's choice, and on the first-generation touchscreen that same value is the **countdown
+displayed during a run** (it clears when the preset id clears). The integration leaves them
+strictly alone.
 
 ##### Preset-driven vs. directly-driven, on the wire
 
@@ -573,30 +599,40 @@ outside the preset's timer entirely.
 one was stopped by hand at 444.67 s (`paused: false` — a real stop, not a timer), so the
 prediction that it would have run to 3600 s is inference, not measurement.
 
-##### The integration sets preset 1's timer once at setup
+##### What the integration does with preset 1
 
-`_async_sync_default_preset_timer` in `coordinator.py`, run from `async_setup`. It reads
-`gcs-preset`, and **only if** preset 1's `time` differs from `DEFAULT_PRESET_TIMER_SECONDS`
-(3600) does it send one `writepreset`, carrying the name, volume and both valve words straight
-back unchanged. Read-then-conditionally-write, so it is idempotent — proven against this
-install's real payloads: a write against the 1800 s record, a no-op against the 3600 s one.
+**Since 0.4.7 the integration never writes preset 1 and never activates it.**
 
-The intent is not to *manage* the timer but to take it out of play, leaving `maximumRunTime` as
-the single limit that ends a shower — one number, in one place, that the owner can actually see
-and change.
+Up to 0.4.6 it did both. The Shower switch activated preset 1 with `controlpresetorexperience`,
+which brought the hidden 1800 s timer into play, and — to stop that timer cutting showers short —
+setup sent one `writepreset` that raised preset 1's `time` to 3600 whenever it differed. That
+write was a patch for a problem the activation caused. It is removed, together with the constants
+and the planner behind it. Nothing in the integration calls `writepreset` on preset 1 any more.
 
-Deliberate boundaries, all covered by `test_preset_timer_sync.py`:
+What it does now:
 
-* **Preset 1 only.** Presets 2-10 are never read for this purpose and never written.
-* **An empty slot is left empty.** A factory reset with the wizard skipped leaves all ten slots
-  blank; writing a timer in would half-create a preset nobody asked for.
-* **Failure is non-fatal.** A Kohler outage or a rejected write is logged at debug and setup
-  continues. The integration works fine against a preset with the wrong timer — this is a
-  convenience, not a prerequisite, and nothing downstream reads the result.
-* **A fixed constant, not the live hardware value.** `maximumRunTime` cannot be read on demand
-  at all — no REST endpoint exists, and `READ_GCS_OUTLET_CONFIG_CFG` arrives unprompted over
-  MQTT one outlet at a time, so at setup it is frequently unknown. 3600 s is at or above every
-  observed hardware value (900/1800/3600), so the gate stays with the hardware in every case.
+* **It reads preset 1 and keeps its words.** Each preset's raw valve words (three bytes per
+  valve, for example `Valve1 "0189c8"`, `Valve2 "0589c8"`) are kept from the setup `gcs-preset`
+  read and from every `GCS_PRESET_STS` push, replacing the old words. The Konnect app rewrites
+  the whole preset with every change to the defaults, so the words are always the current default.
+  Only `Valve1` and `Valve2` drive anything; later slots in a push carry junk (see
+  [When the preset list is pushed](#when-the-preset-list-is-pushed)).
+* **The Shower switch runs the default shower from those words.** On decodes preset 1's two
+  words into outlets, temperature and flow, and sends them in **one** `solowritesystem` — nothing
+  after it, no preset activation. The water runs with `presetOrExperienceId` `0`, so only the
+  outlets' `maximumRunTime` ends it. A zone that preset 1 opens nothing on is sent as an addressed
+  word with outlet mask `0x00` and preset 1's temperature, never `00000000` (which makes the
+  device discard the whole command). Off is unchanged.
+* **If the words are not there**, the switch says the valve is not ready for control and sends
+  nothing: preset 1 not read yet, or empty (a factory reset with setup skipped).
+* **The Preset Active sensor stays off** for a Shower-switch start, as it does for the
+  touchscreen, the app and an outlet switch: it follows `presetOrExperienceId`, which is `0`.
+* **Nothing restores preset 1's old value.** An install that ran 0.4.x with the 3600 write keeps
+  whatever preset 1 holds. Nothing reads it, and it can never outlast `maximumRunTime`. The
+  Konnect app puts `1800` back the next time the default settings change, as does a factory reset.
+* Presets 2-10 are never read for this purpose and never written, as before.
+
+The cutoff feature is unaffected: it tracks `maximumRunTime` only (below).
 
 ##### What this means for the run-time cutoff feature
 
@@ -1620,11 +1656,17 @@ correlationId.
 ### Preset 1 "Default shower" is special — but **not** protected
 
 It is the device's mandatory default-shower configuration and is **hidden from the app's
-preset list**. The app's shower button does **not** activate it — it builds a
-`solowritesystem` from the live `gcs-state` setpoints plus the selected outlet. Preset 1
-*seeds* what that button actuates; it is not itself activated.
+preset list**. It is a **stored template**, never run as a preset: the app's Start button does
+**not** activate it. The button reads preset 1's outlets and builds a `solowritesystem` from them plus the
+temperature and flow on screen. Preset 1 *seeds* what that button actuates; it is not itself
+activated. The Konnect 3.0.1 decompile shows it: `Pi/A.java:472` defaults the preset to `"1"`,
+`Pi/A.java:787` builds the write from preset 1's outlets, and `p315jj/h.java:1913-1918` filters
+id `1` out of every preset list. Simple Start on the app's valve card does the same on the wire
+(`presetOrExperienceId` `0` throughout, 2026-10-19). Why it is built this way, and what this
+integration does with it, is in
+[what the integration does with preset 1](#what-the-integration-does-with-preset-1).
 
-That made it reasonable to suspect preset 1 was protected. **It is not.** Both `writepreset`
+Being hidden and special made it reasonable to suspect preset 1 was protected. **It is not.** Both `writepreset`
 and `controlpresetorexperience` work on it exactly like any other preset, verified live.
 
 The precaution was still worth taking: preset 2 was written **first**, because

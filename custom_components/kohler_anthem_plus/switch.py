@@ -39,7 +39,6 @@ from .const import (
     DOMAIN,
     ENDLESS_SHOWER_NOT_SET_UP,
     ENDLESS_SHOWER_ON,
-    SHOWER_ON_PRESET_ID,
     WARMUP_AUTO_RESTORE_DELAY_SECONDS,
     WARMUP_AUTO_RESTORE_NO_TARGET,
     WARMUP_AUTO_RESTORE_ON,
@@ -142,13 +141,14 @@ class ShowerSwitch(OptimisticSwitchMixin, KohlerValveEntity, SwitchEntity):
     the shower" and "the valve timed out" were the same event on the wire, separated only by
     a 30 s grace window. Stopping with ``0x00`` makes them different by construction.
 
-    **On activates preset ``SHOWER_ON_PRESET_ID``** — one call, no valve write. The valve has
-    no "run my default", so a whole-shower start has to name a stored scene; the preset
-    supplies the outlets, temperature, and flow that this entity cannot.
-
-    Which means **what "on" does is stored on the valve, not here.** Edit the preset in the
-    Konnect app and this switch starts something different, with no code change — the reason
-    the id is a constant rather than a hardcoded literal.
+    **On runs the default shower from preset 1's stored words** —
+    ``Valve.async_start_default_shower()``, one ``solowritesystem``. The valve has no place
+    of its own for its default outlets, so they live, with the default temperature and flow,
+    in preset 1: a hidden template that the touchscreen and Simple Start on the Konnect app's
+    valve card read and send as a plain valve write, never run as a preset. This switch does the same,
+    so it neither activates nor writes preset 1, Preset Active stays off while it runs, and
+    only the outlets' ``maximumRunTime`` ends it. Change the defaults in the Konnect app and
+    the next "on" follows, with no code change.
     """
 
     _attr_icon = "mdi:shower"
@@ -180,10 +180,10 @@ class ShowerSwitch(OptimisticSwitchMixin, KohlerValveEntity, SwitchEntity):
         await self._async_command(False)
 
     async def _async_command(self, target: bool) -> None:
-        """Start the preset, or stop with mask 0x00. Optimistic, like the outlet switches."""
+        """Start the default shower, or stop with mask 0x00. Optimistic, like the outlets."""
         await self._async_hold(
             target,
-            self._valve.async_activate_preset(SHOWER_ON_PRESET_ID)
+            self._valve.async_start_default_shower()  # DEFAULT:start
             if target
             else self._valve.async_stop_shower(),
         )
@@ -462,7 +462,7 @@ class HubShowerSwitch(OptimisticSwitchMixin, KohlerControllerEntity, SwitchEntit
     **The only bare on/off in the whole system.** It works because the controller stores its
     own default water configuration, so "on" has a meaning without naming a scene. The GCS
     valve has no equivalent — every start there must specify the complete valve state, which
-    is why the valve's shower switch activates a preset instead.
+    is why the valve's shower switch sends the default outlets stored in preset 1 instead.
 
     Off stops **water only**, leaving music, steam, and lighting untouched. For a true
     system-wide stop use the System switch, which calls ``stopall``.

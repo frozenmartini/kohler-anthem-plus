@@ -67,21 +67,25 @@ SCAN_INTERVAL = None
 # ---------------------------------------------------------------------------
 # Shower switch
 # ---------------------------------------------------------------------------
-# Turning `switch.anthem_valve_shower` on activates this preset. The valve has no "run my
-# default" command, so a whole-shower start has to name a stored preset — see ShowerSwitch.
+# Preset 1 is the stored template `switch.anthem_valve_shower` reads. The Anthem valve has no
+# place of its own to keep its default outlets, so the setup wizard stores them — with the
+# default temperature and flow — in preset 1, which every client hides and none runs as a
+# preset: the touchscreen and Simple Start on the Konnect app's valve card read its valve words
+# and send them as a plain valve write. The Shower switch does the same (`Valve.async_start_default_shower`):
+# it never activates or writes preset 1, and only the outlets' `maximumRunTime` ends that
+# shower. The preset's own `time` (1800 s, rewritten with every default change) is never used.
 #
-# Preset ids are positional and the app hides preset 1 from its own list, so the id shown in
-# the app is not this id. Adding a preset appends (a new one became id 3, leaving 1 and 2
-# alone), but a deletion is expected to renumber, exactly as HUB favourites do. If a start
-# ever runs the wrong scene, re-read the preset list before assuming the valve misbehaved.
+# Preset ids are fixed slots, not list positions, and the app hides preset 1 from its own
+# list, so the id shown in the app is not this id. Adding a preset fills the lowest free slot
+# (a new one became id 3, leaving 1 and 2 alone) and a deletion empties its slot in place
+# without renumbering the rest (`docs/gcs/api.md`, "Preset ids are fixed slots").
 SHOWER_ON_PRESET_ID = 1
 
 # Presets never offered to the user as a choosable scene.
 #
-# Preset 1 is the valve's mandatory default-shower configuration and the Konnect app hides it
-# from its own list, so surfacing it would show something the app does not. It stays
-# reachable — it is exactly what `SHOWER_ON_PRESET_ID` above activates — but it is the
-# shower switch's business, not an entry in a preset picker.
+# Preset 1 is the valve's stored default-shower template and the Konnect app hides it from its
+# own list, so surfacing it would show something the app does not. Its words are what
+# `SHOWER_ON_PRESET_ID` above names for the Shower switch to read; it is never activated.
 PRESET_HIDDEN_IDS: frozenset[int] = frozenset({1})
 
 # ---------------------------------------------------------------------------
@@ -261,45 +265,6 @@ ENDLESS_SHOWER_NOTHING_TO_RESTORE = (
     "Endless Shower could not restart the shower, because Home Assistant has no record of "
     "what was running."
 )
-
-# ---------------------------------------------------------------------------
-# Preset 1's hidden timer — normalised once at setup
-# ---------------------------------------------------------------------------
-# A GCS preset carries its own `time`, a second run-time limit independent of the outlets'
-# `maximumRunTime`. Whichever is lower stops the shower, and nothing ever re-syncs the preset
-# to the hardware value: `time` is only ever what the last writer sent. Full protocol detail
-# in `docs/gcs/api.md`, "two independent timers".
-#
-# That is a problem for **preset 1 specifically, and only preset 1**, because it is hidden
-# from the owner in both the first-generation touchscreen and the Konnect app. Its timer is
-# whatever the setup wizard happened to store when the preset was created — on this install,
-# 1800 s, frozen at a factory reset on 2026-08-14 and then stranded when `maximumRunTime`
-# went to 3600 s. The owner has no interface anywhere that can correct it.
-#
-# So the integration sets it once, to `DEFAULT_PRESET_TIMER_SECONDS`, and then leaves it
-# alone. The intent is not to manage the timer but to take it *out* of the way, so the
-# hardware gate is the thing that limits a shower — one limit, in one place, that the owner
-# can actually see and change.
-#
-# **Every other preset is deliberately untouched.** Presets 2-10 are visible and editable in
-# the Konnect app, their timers are the owner's choice, and on the first-generation
-# touchscreen that timer is also the countdown shown during a run. Normalising those would
-# overwrite a deliberate setting and change what the panel displays. Preset 1 is exempt from
-# that reasoning precisely because it is the one the owner cannot see.
-#
-# Why a constant rather than following `maximumRunTime`: the hardware limit cannot be read on
-# demand *over MQTT*, which is where this runs: `READ_GCS_OUTLET_CONFIG_CFG` arrives unprompted,
-# one outlet at a time, so at setup the value is frequently not known yet. (It **is** readable
-# over REST from `gcsadvancestate` — corrected 2026-08-17 — but this sync deliberately does not
-# depend on a second network read succeeding.) A fixed target that is at or above every observed hardware value
-# leaves the gate to the hardware in every case.
-SYNC_DEFAULT_PRESET_TIMER = True
-# Preset 1 is "Default shower" on every install seen: created by the setup wizard, and the
-# slot the app hides.
-DEFAULT_PRESET_ID = 1
-# 3600 s is the highest `maximumRunTime` observed on this hardware (900/1800/3600). Setting
-# the preset at the ceiling means the outlet limit is always the binding constraint.
-DEFAULT_PRESET_TIMER_SECONDS = 3600
 
 # ---------------------------------------------------------------------------
 # What a config-entry change has to be before it is worth a reload
@@ -583,6 +548,13 @@ WARMUP_READBACK_DELAYS = (0.0, 2.0, 4.0)
 # inside `async_seed`: `async_setup_entry` would not return for six minutes and the entry
 # would sit in "setting up". See `Valve._schedule_warmup_reread`.
 WARMUP_SEED_RETRY_DELAYS = (60.0, 300.0)
+
+# How long to wait before each re-read of the GCS presets after the setup `gcs-preset` read
+# failed. Preset 1's stored words are what the Shower switch sends (`SHOWER_ON_PRESET_ID`),
+# so a failed read leaves the switch "not ready" until a push or a reconnect brings them.
+# The warm-up walk's own delays (owner, 2026-10-19), and a background task for the same
+# reason: see `Valve._schedule_preset_reread`.
+PRESET_SEED_RETRY_DELAYS = (60.0, 300.0)
 
 WARMUP_MODE_STILL_UNKNOWN = (
     "The Anthem valve did not report a warmup mode on any read at startup. The Warmup Mode "

@@ -168,7 +168,7 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 
 | Entity | Type | What it does |
 |---|---|---|
-| `Shower` | switch | Turns the shower on or off. From cold it opens **the valve's own default outlets**; if outlets are already open it preserves them |
+| `Shower` | switch | Turns the shower on or off. **On** starts your default shower — the outlets, temperature and flow you saved as the valve's defaults (at the Anthem touchscreen or in the Konnect app), opening the same outlets as Simple Start on the valve's card in the app; it writes nothing to the valve's settings. The only time limit on it is the valve's own **Max Shower Duration** |
 | `Zone N Outlet M` | switch | One per outlet |
 | `Zone N Temperature` | number | Setpoint for that zone, in your account's unit |
 | `Favourite` | select | Presets **stored on the valve**, added in the Konnect app or at the first-generation touchscreen |
@@ -205,7 +205,7 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Zone N Hex` | valve | The current command word for that zone — copy it into `send_valve_hex` |
 | `Zone N Outlet M Max Run Time` | valve | That outlet's configured run-time ceiling, in seconds |
 | `Zone N Active` | valve | Whether that zone is currently running water |
-| `Preset Active` | valve | Whether a stored preset is driving the valve |
+| `Preset Active` | valve | Whether a stored preset (2 to 10) is driving the valve. It stays **off** while the default shower runs, however it was started — the `Shower` switch, the touchscreen, the app or an outlet switch — because the default shower is not run as a preset |
 | `Warmup Auto-Restore` | valve | Switch; puts warmup back when something silently disables it |
 
 </details>
@@ -219,7 +219,7 @@ two views of one set of settings. Each stores its own, and they can differ.
 default outlets open. Press the dial on the Anthem+ screen and the **controller's** defaults
 open. These are separate settings, so the same gesture on two screens in the same room can
 start two different showers. The `Shower` switch on each Home Assistant device does exactly
-what that device's dial does.
+what that device's dial does. On the valve, the defaults are kept in its hidden preset 1 "Default shower", which the integration only reads and never writes or activates; if that preset is empty or not read yet, the switch reports the valve is not ready and sends nothing. Details: the [release note for 0.4.7](releases/v0.4.7.md).
 
 **Favourites.** Both lists can be built either in the Konnect app or at the matching
 touchscreen, but they are stored in different places — valve favourites live on the valve,
@@ -480,14 +480,6 @@ What it does:
   warm-up has started. If the valve's first report takes longer than that to come through
   Kohler's cloud, the integration treats the shower as having no warm-up and the pause ends it.
   This is rare: the report usually arrives within a second.
-
-* ⚠️ **On an Anthem Plus system, a shower started within about two minutes of the controller
-  ending a session can be cut off.** When the controller ends a session — the shower stopped
-  at the touchscreen, Stop all, a favourite ending, music turning off — it clears the valve about
-  two minutes later. This action writes to the valve directly, so the controller does not know a
-  new shower has started, and that pending clear stops it. Seen twice in 12 runs on the reference
-  system (2026-10-01 and 2026-10-07), each time 119–120 s after the session ended. Running the
-  action again afterwards works. Details: [case study 7 §6c](case_studies/07_the_controller_sweeps.md#6c--a-shower-started-inside-the-two-minutes-is-cleared-too).
 
 The response carries the two command words it sent, so the action doubles as a way to learn
 the word for `send_valve_hex` below.

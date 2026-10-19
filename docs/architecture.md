@@ -678,7 +678,7 @@ See [connectivity behavior](user_guide.md#when-a-device-drops-off-the-cloud).
 | `GET /customer-device/{tenant}` | Device list (nested under `customerHome[].devices[]` — singular key), `temperatureUnit`, `waterUnits`. The unit is load-bearing: **HUB favourite temperatures are written in it** |
 | `GET /gcs-state/{id}` | Both valve words — temperature, flow, outlet mask, pause flag; `warmUpState.warmUp` → mode and `warmUpState.state` → in-progress; `totalVolume`; `presetOrExperienceId`. **Also `connectionState`** — a sibling of `state`, not inside it, so `apply_rest_state` does not see it; `cloud_watch.py` takes it off every one of these reads |
 | `GET /gcs-state/gcsadvancestate/{id}` | Per-outlet `minimumFlowrate` / `maximumFlowrate` / `maximumRuntime` → `OutletLimits`. This is what arms Endless Shower |
-| `GET /gcs-preset/{id}` | Preset id, title, `isExperience`. The raw payload is also handed to the preset-1 timer sync, which needs fields `apply_preset_list` discards |
+| `GET /gcs-preset/{id}` | Preset id, title, `isExperience`. Kept as each preset's valve words (the 3-byte `hexString` per valve); the Shower switch reads preset 1's |
 | `GET /hub-state/{id}` | Per-zone status/outlets/temperature/flowRate, `musicStateModel.status`, `hubSteamState.status`, `light[].status`, top-level `showerWarmUp` |
 | `GET /hub-configuration/{id}` | Installation capabilities latch at setup; physical valve-link status is refreshed on reconnect and connectivity investigations |
 | `GET /hub-experience/{id}/favorites` | The controller's favourite list — ids and titles |
@@ -722,7 +722,7 @@ Surfaced as `binary_sensor.anthem_valve_cloud_connection`. A **failed** read is 
 
 ⚠️ **Setup used to read the whole account three times.** `async_setup` seeds, then
 `async_config_entry_first_refresh()` made the base class seed again milliseconds later, and the
-preset timer sync re-read `gcs-preset` on top. Both were folded on 2026-08-21 (20 calls → 14).
+preset timer sync re-read `gcs-preset` on top. Both were folded on 2026-08-21 (20 calls → 14); the timer sync itself was removed in 0.4.7.
 The remaining duplication is deliberate: the post-connect reseed repeats the setup read because
 the broker replays nothing, so it is the only thing that closes the gap between the setup read
 and the stream existing.

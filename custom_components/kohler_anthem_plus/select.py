@@ -197,10 +197,10 @@ class FavouriteSelect(OptimisticOptionMixin, KohlerValveEntity, SelectEntity):
         if active is None:
             return OPTION_OFF
         preset = state.presets.get(active)
-        # An id we cannot name — a hidden favourite (preset 1, driven by the shower switch),
-        # an experience, or one that arrived before the list did. Reporting an option that
-        # is not in `options` makes Home Assistant log an error on every update, so fall
-        # back rather than inventing an entry.
+        # An id we cannot name — a hidden favourite (preset 1, the stored default the
+        # shower switch reads), an experience, or one that arrived before the list did.
+        # Reporting an option that is not in `options` makes Home Assistant log an error on
+        # every update, so fall back rather than inventing an entry.
         if preset is None or not preset.is_selectable:
             return OPTION_OFF
         if preset.preset_id in PRESET_HIDDEN_IDS:
