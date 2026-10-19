@@ -90,6 +90,7 @@ from .anthem_plus.valve_hex import (
     decode_word,
     encode_word,
     normalize_word,
+    preset_words_to_pair,
 )
 from .cloud_watch import CloudConnectionWatch
 
@@ -132,8 +133,6 @@ from .const import (
     WARMUP_CONTEXT_BEFORE_SECONDS,
     WARMUP_CONTEXT_MAX_MESSAGES,
     DEFAULT_FLOW_PERCENT,
-    DEFAULT_PRESET_ID,
-    DEFAULT_PRESET_TIMER_SECONDS,
     DEVICE_NAME_CONTROLLER,
     DEVICE_NAME_VALVE,
     DOMAIN,
@@ -154,12 +153,13 @@ from .const import (
     WARMUP_MODE_STILL_UNKNOWN,
     WARMUP_READBACK_DELAYS,
     WARMUP_SEED_RETRY_DELAYS,
+    PRESET_SEED_RETRY_DELAYS,
     WARMUP_SELF_WRITE_GRACE_SECONDS,
     ENDLESS_SHOWER_RESTARTED,
     ISSUE_NOT_SET_UP,
     RELOAD_IGNORED_OPTION_KEYS,
     SCAN_INTERVAL,
-    SYNC_DEFAULT_PRESET_TIMER,
+    SHOWER_ON_PRESET_ID,
     ZONE_CLOCK_SAVE_DELAY_SECONDS,
     ZONE_CLOCK_STORE_VERSION,
 )
@@ -517,6 +517,9 @@ class Valve:
         self._warmup_restore_task: asyncio.Task | None = None
         #: The unknown-mode re-read (§3j). One at a time; cancelled by `stop()`.
         self._warmup_seed_task: asyncio.Task | None = None
+        #: The failed-preset-read re-read. One at a time; cancelled by `stop()`
+        #: and by a later successful seed read.
+        self._preset_seed_task: asyncio.Task | None = None
         self._warmup_restores = 0
         self._warmup_restored_at: float | None = None
         # CUSTOM SHOWER: the "No pausing warm-up" watcher, one at a time, and
@@ -525,10 +528,6 @@ class Valve:
         self._custom_shower_task: asyncio.Task | None = None
         self._cutoff_tasks: set[asyncio.Task] = set()
         self._local_write_serial = 0
-        # The raw `gcs-preset` payload from the most recent seed, held only long enough for
-        # `_async_sync_default_preset_timer` to consume it. Cleared on use — it feeds a
-        # write path, and a stale payload is a silent edit.
-        self._seeded_presets: Any = None
         # Tracks how long each zone has been flowing, so a valve-timer close can be told from
         # a real stop. Always fed, even with the option off — the cost is a dict update per
         # message, and it means enabling the option takes effect immediately rather than from
@@ -761,6 +760,7 @@ class Valve:
         self.connectivity_lost("the integration is shutting down")
         self._cancel_warmup_restore("the integration is shutting down")
         self._cancel_warmup_seed_reread("the integration is shutting down")
+        self._cancel_preset_seed_reread("the integration is shutting down")
         # Before the stream, so a timer cannot fire into a half-torn-down coordinator.
         self.cloud_watch.async_stop()
 
@@ -941,17 +941,26 @@ class Valve:
 
         # Presets push over MQTT on every create, edit, rename, and delete, so this is
         # only the seed — nothing re-reads them on a clock.
+        #
+        # ⚠️ **A failure here is no longer cosmetic.** Preset 1's stored words are what the
+        # Shower switch sends, and a push only arrives when the preset changes — so without
+        # this read the switch says "not ready" until the next reconnect. A WARNING, and the
+        # same bounded background re-read the warm-up mode gets (owner, 2026-10-19).
         try:
             presets = await self.client.async_get_gcs_presets(
                 self.gcs_device.device_id
             )
             self.gcs_state.apply_preset_list(presets)
-            # Kept for `_async_sync_default_preset_timer`, which needs the *raw* record
-            # — title, volume and each valve's `hexString` — none of which survive
-            # `apply_preset_list`; `GcsPreset` keeps only id, name and is_experience.
-            self._seeded_presets = presets
         except KohlerError as err:
-            _LOGGER.debug("Could not read GCS presets: %s", err)
+            _LOGGER.warning(
+                "Could not read the GCS presets: %s. The Shower switch waits for preset %s's "
+                "stored words; reading them again in the background",
+                err,
+                SHOWER_ON_PRESET_ID,
+            )
+            self._schedule_preset_reread()
+        else:
+            self._cancel_preset_seed_reread("the presets were read")
 
     @callback
     def _schedule_warmup_reread(self) -> None:
@@ -1072,6 +1081,85 @@ class Valve:
             self.resume_pending_warmup()
             return
         _LOGGER.warning(WARMUP_MODE_STILL_UNKNOWN)
+
+    @callback
+    def _schedule_preset_reread(self) -> None:
+        """Spawn the failed-preset-read re-read, at most one at a time.
+
+        The same shape as `_schedule_warmup_reread`, for the same reasons — read its docstring
+        for the background-task API and the supported-range check, which apply here unchanged:
+        `PRESET_SEED_RETRY_DELAYS` spans six minutes, so it cannot be awaited from `async_seed`,
+        and a reconnect storm must not stack one walk per reconnect.
+
+        ⚠️ The same `dev`-branch caveat too: when `ConfigEntry.async_create_background_task`
+        becomes `async def` in a release, both schedulers must await it and stop being
+        `@callback`s.
+        """
+        if self._preset_seed_task is not None and not self._preset_seed_task.done():
+            return
+        self._preset_seed_task = self.entry.async_create_background_task(
+            self.hass,
+            self._async_reread_presets(),
+            name=f"{DOMAIN} preset re-read",
+        )
+
+    @callback
+    def _cancel_preset_seed_reread(self, reason: str) -> None:
+        """Drop a pending preset re-read, saying why."""
+        task = self._preset_seed_task
+        self._preset_seed_task = None
+        if task is not None and not task.done():
+            _LOGGER.debug("GCS preset re-read cancelled, %s", reason)
+            task.cancel()
+
+    async def _async_reread_presets(self) -> None:
+        """Ask `gcs-preset` again after the seed's read failed, until one answers or the
+        attempts run out.
+
+        **Why it matters.** The Shower switch sends preset 1's stored words and, by design,
+        reads nothing when it is pressed. The words come from the seed's read and from
+        `GCS_PRESET_STS`, which the valve pushes only when a preset changes — so a failed seed
+        read with no push behind it left the switch "not ready for control" until the next
+        reconnect, with only a DEBUG line to say why.
+
+        Mirrors `_async_reread_warmup_mode`: the same delays, the same return while the valve
+        is not operational, the same generation check so a reply from before a connectivity
+        change is not taken as current, and `DeviceOffline` noted the same way. Unlike that
+        walk it applies the whole list — it is the list it asked for, fetched after the wait,
+        so it is at least as fresh as anything MQTT delivered meanwhile.
+
+        Spawned by `_schedule_preset_reread`, bound to the config entry, cancelled by `stop()`
+        and by a later successful seed read. Gives up rather than looping, with one WARNING:
+        a push or the next reconnect's seed still brings the words.
+        """
+        for delay in PRESET_SEED_RETRY_DELAYS:
+            await asyncio.sleep(delay)
+            if not self.cloud_watch.operational:
+                return
+            try:
+                generation = self.cloud_watch._generation
+                presets = await self.client.async_get_gcs_presets(
+                    self.gcs_device.device_id
+                )
+            except KohlerError as err:
+                if isinstance(err, DeviceOffline) and generation == self.cloud_watch._generation:
+                    self.cloud_watch.note_offline()
+                _LOGGER.debug("GCS preset re-read failed: %s", err)
+                continue
+            if generation != self.cloud_watch._generation:
+                continue
+            self.gcs_state.apply_preset_list(presets)
+            _LOGGER.debug("GCS presets arrived on a re-read after %.1fs", delay)
+            # A task, not part of the seed: the entities exist by now and nothing else is due
+            # to push, so without this they would not see the words until the next message.
+            self._push()
+            return
+        _LOGGER.warning(
+            "The GCS presets could not be read on any attempt at startup. The Shower switch "
+            "stays not ready until preset %s's stored words arrive, on a preset change or the "
+            "next reconnect",
+            SHOWER_ON_PRESET_ID,
+        )
 
     def announce_readiness(self) -> None:
         """Say at startup whether the cutoff feature can act — the coordinator's old
@@ -1285,56 +1373,6 @@ class Valve:
         # trip to the Konnect app pays off, and it needs no restart to be noticed.
         self.async_refresh_setup_issue()
 
-    async def _async_sync_default_preset_timer(self) -> None:
-        """Take the hidden default preset's own timer out of the way, once.
-
-        Preset 1 carries a `time` the owner cannot see or edit — it appears in neither the
-        touchscreen nor the Konnect app — and it silently overrides the outlet limit whenever
-        it is lower. Normalising it here leaves the hardware `maximumRunTime` as the single
-        thing that ends a shower. `SYNC_DEFAULT_PRESET_TIMER` in `const.py` carries the full
-        reasoning, including why presets 2-10 are deliberately left alone.
-
-        **This never fails setup.** It is a convenience, not a prerequisite: the integration
-        works fine against a preset with the wrong timer, so a Kohler outage, a rejected
-        write, or an unexpected payload is logged and stepped over. Nothing downstream reads
-        its result.
-        """
-        if not SYNC_DEFAULT_PRESET_TIMER or self.gcs is None:
-            return
-        # Consume the seed's payload rather than re-reading `gcs-preset`, which
-        # `_async_seed_state` fetched on the line before this one — the second read of the
-        # same endpoint per start, folded 2026-08-21.
-        #
-        # ⚠️ **Taken and cleared in one step, deliberately.** This payload is echoed back to
-        # the valve verbatim for every field except `time`, so it must never be reused on a
-        # later pass; `None` here simply means this reads for itself, which is always safe.
-        presets, self._seeded_presets = self._seeded_presets, None
-        try:
-            plan = await self.gcs.async_sync_preset_timer(
-                DEFAULT_PRESET_ID, DEFAULT_PRESET_TIMER_SECONDS, presets=presets
-            )
-        except (KohlerError, AuthError, DeviceOffline) as err:
-            _LOGGER.debug(
-                "Could not check preset %s's run timer (harmless, setup continues): %s",
-                DEFAULT_PRESET_ID,
-                err,
-            )
-            return
-        if plan.needed:
-            _LOGGER.info(
-                "Preset %s (%s) had a hidden %ss run timer that would stop a shower before "
-                "the valve's own limit; rewrote it to %ss so the outlet limit is the only "
-                "thing that ends a shower",
-                DEFAULT_PRESET_ID,
-                plan.name or "unnamed",
-                plan.previous,
-                DEFAULT_PRESET_TIMER_SECONDS,
-            )
-        else:
-            _LOGGER.debug(
-                "Preset %s run timer needs no change (%s)", DEFAULT_PRESET_ID, plan.reason
-            )
-
     def _zone_limits(self) -> dict[int, tuple[int, ...]]:
         """The distinct `maximumRunTime` values configured for each zone's outlets.
 
@@ -1351,8 +1389,8 @@ class Valve:
         ⚠️ **`maximumRunTime` only. Preset timers are deliberately excluded — do not add
         them here.** A preset carries its own `time` (`GCS_PRESET_STS`), a *second*
         independent limit that stops a preset-driven session early whenever it is lower than
-        `maximumRunTime`; this install currently runs a 1800 s preset under a 3600 s hardware
-        gate, so it is the preset that stops the shower. Those stops land as
+        `maximumRunTime`; when this was decided, this install ran a 1800 s preset under a
+        3600 s hardware gate, so it was the preset that stopped the shower. Those stops land as
         `verdict: "ignored"` with a large `off_by`, and that is the intended outcome: the
         hardware gate cutting a shower short is what this feature exists to defeat, whereas a
         preset ending at its own configured duration is the system doing what the user asked.
@@ -1812,6 +1850,20 @@ class Valve:
             decoded["zone2"],
         )
 
+        await self._async_write_words(word1, word2)
+
+        return {"zone1_hex": word1, "zone2_hex": word2, "decoded": decoded}
+
+    async def _async_write_words(self, word1: str, word2: str) -> None:
+        """Send two already-validated command words in one ``solowritesystem``. **This can run
+        water.**
+
+        The write shared by `async_send_valve_hex` and the Shower switch
+        (`async_start_default_shower`): the readiness check, the local-write notes, the request
+        and the error mapping, in one place, so neither caller can drift from the other. It
+        validates nothing and logs nothing of its own — each caller has done both in its own
+        terms (the service's ``zone1_hex``/``zone2_hex``, the switch's preset 1) before this.
+        """
         # Same rule as `async_apply_valve`: only the zones this word actually closes earn the
         # grace. A raw word is decoded rather than trusted — an undecodable one records
         # nothing, so a genuine cutoff is still caught.
@@ -1821,10 +1873,10 @@ class Valve:
                 continue
             try:
                 parsed = decode_word(word)
-            except ValveHexError:  # pragma: no cover - already validated above
+            except ValveHexError:  # pragma: no cover - every caller has validated it
                 continue
-            # Not `decoded`: that name is the response built above, and reusing it here
-            # returned the last zone's raw `ValveWord` instead (v0.2.7 and earlier).
+            # Not named `decoded`: in `async_send_valve_hex` that is the response, and reusing
+            # it here returned the last zone's raw `ValveWord` instead (v0.2.7 and earlier).
             closing[zone] = 0 if parsed.paused else parsed.outlet_mask
         if any(closing.values()) and not self.cloud_watch.operational:
             raise HomeAssistantError("The valve is not ready for control; waiting for connectivity and current state")
@@ -1839,8 +1891,6 @@ class Valve:
             ) from err
         except KohlerError as err:
             raise HomeAssistantError(f"Kohler command failed: {err}") from err
-
-        return {"zone1_hex": word1, "zone2_hex": word2, "decoded": decoded}
 
     async def async_custom_shower(
         self, zone1_hex: str, zone2_hex: str, *, keep_on_after_warmup: bool
@@ -1991,6 +2041,45 @@ class Valve:
             ) from err
         except KohlerError as err:
             raise HomeAssistantError(f"Kohler command failed: {err}") from err
+
+    async def async_start_default_shower(self) -> None:
+        """Run the default shower from preset 1's stored valve words. **This runs water.**
+
+        Preset 1 is the valve's stored template — the default outlets, temperature and flow
+        the setup wizard and the Konnect app keep there — never run as a preset (see
+        `SHOWER_ON_PRESET_ID`). Its two words, kept from the setup read and every
+        `GCS_PRESET_STS` push, become one ``solowritesystem`` through `_async_write_words`,
+        at the stored flow, so a valve with flow control on keeps the user's own flow rather
+        than maximum. Exactly one request; nothing follows it — no preset activation, no
+        re-send, nothing written to preset 1. The water runs with no preset id, so only the
+        outlets' ``maximumRunTime`` ends it.
+
+        Words not known yet, or opening no outlet anywhere, or malformed: the existing
+        not-ready error, and nothing is sent.
+        """
+        if self.gcs is None or self.gcs_state is None:
+            raise HomeAssistantError("No Anthem valve on this account")
+        preset = self.gcs_state.presets.get(SHOWER_ON_PRESET_ID)
+        words = preset.valve_words if preset is not None else ()  # DEFAULT:words
+        try:
+            word1, word2 = preset_words_to_pair(self.model, words)
+            # Judged on the command words about to be sent, so "opens something" and "what
+            # goes out" cannot disagree about which zones the model has.
+            opens = any(decode_word(word).outlet_mask for word in (word1, word2))
+        except ValveHexError as err:
+            _LOGGER.debug("Preset %s's stored words cannot start a shower: %s", SHOWER_ON_PRESET_ID, err)
+            opens = False
+        if not opens:
+            raise HomeAssistantError("The valve is not ready for control")
+        # DEBUG, like the other entity writes: `async_apply_valve` logs no line of its own, and
+        # the request itself is logged at INFO by the client for every caller alike.
+        _LOGGER.debug(
+            "Default shower from preset %s's stored words: zone1=%s, zone2=%s",
+            SHOWER_ON_PRESET_ID,
+            word1,
+            word2,
+        )
+        await self._async_write_words(word1, word2)
 
     async def async_stop_shower(self) -> None:
         """Stop the water: mask byte ``0x00`` on both zones, **not** the ``0x40`` pause.
@@ -2608,8 +2697,8 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # with what surrounded it. Bounded by count and trimmed by age on read.
         self._recent_messages: deque = deque(maxlen=WARMUP_CONTEXT_MAX_MESSAGES)
         self._connectivity_events: deque = deque(maxlen=128)
-        # Commands sent before the journals exist — the preset-1 timer sync runs in setup —
-        # held until `async_setup` can write them, like the connectivity events above.
+        # Commands sent before the journals exist are held until `async_setup` can write them,
+        # like the connectivity events above.
         self._command_events: deque = deque(maxlen=64)
         self._closing = False
         # Set just before the journal sinks are closed on unload. `_closing` comes earlier
@@ -2899,8 +2988,6 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # `_async_update_data`.
         self._seeded_during_setup = True
         self._runtime_seed = True
-        for valve in self.valves:
-            await valve._async_sync_default_preset_timer()
         self._persist_refresh_token()
 
         # One identity for the life of this config entry. Generated on first setup and
@@ -3519,7 +3606,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ``valvecontrol {valveOnOff}`` — the controller's one direct water command, and the
         only place in the system where a bare on/off exists. It works because the controller
         stores its own default configuration; the GCS valve has no equivalent, which is why
-        the valve's shower switch has to name a preset instead.
+        the valve's shower switch sends the default outlets stored in preset 1.
 
         Off stops the water only, leaving music, steam, and lighting running. Use
         :meth:`async_stop_hub` to idle everything.

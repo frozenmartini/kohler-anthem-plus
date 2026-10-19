@@ -41,6 +41,7 @@ from .mqtt import Envelope
 from .valve_hex import (
     FLOW_BYTE_MAX,
     FLOW_BYTE_MIN,
+    PRESET_WORD,
     ValveHexError,
     ValveWord,
     celsius_to_unit,
@@ -88,6 +89,48 @@ def _preset_id_or_none(value: object) -> int | None:
     except (TypeError, ValueError):
         return None
     return number or None
+
+
+def _preset_list_words(entry: dict[str, Any], valves: int) -> tuple[str, ...]:
+    """The valve words of one ``gcs-preset`` entry, from ``valveDetails[].hexString``.
+
+    Keyed by ``valveIndex`` (``"Valve1"``…), so the list's order does not matter; an entry
+    with an odd index is skipped and the rest kept. Only the model's ``valves`` are read,
+    as on the push, so the two sources compare equal and a reconcile does not flap.
+    """
+    by_number: dict[int, Any] = {}
+    for detail in entry.get("valveDetails") or []:
+        if not isinstance(detail, dict):
+            continue
+        index = str(detail.get("valveIndex") or "").strip()
+        if not index.lower().startswith("valve"):
+            continue
+        try:
+            number = int(index[5:])
+        except ValueError:
+            continue
+        if number <= valves:
+            by_number[number] = detail.get("hexString")
+    return _valve_words(by_number)
+
+
+def _valve_words(by_number: dict[int, Any]) -> tuple[str, ...]:
+    """A preset's 3-byte valve words in valve order — index 0 is ``Valve1``.
+
+    ``by_number`` maps a 1-based valve number to the word as read. Words are upper-cased so
+    the REST read and the push compare equal. A missing or malformed word leaves ``""`` in
+    its place, so every other word keeps its valve's position. ``()`` when none is usable.
+    """
+    words: dict[int, str] = {}
+    for number, value in by_number.items():
+        if number < 1:
+            continue
+        word = str(value or "").strip().upper()
+        if PRESET_WORD.fullmatch(word):
+            words[number] = word
+    if not words:
+        return ()
+    return tuple(words.get(number, "") for number in range(1, max(words) + 1))
 
 
 def outlet_limits_from_settings(payload: Any) -> dict[int, OutletLimits]:
@@ -186,11 +229,18 @@ class GcsPreset:
 
     ``name`` is empty for a free slot — that is exactly how a deletion is reported, so an
     empty name means "this slot holds nothing", not "unnamed preset".
+
+    ``valve_words`` holds the stored 3-byte valve words (``hexString``), upper-case, in
+    valve order — index 0 is ``Valve1``; ``()`` when the source carried none, and ``""`` stands
+    in for a valve whose word was missing or malformed while a later one was usable. Preset
+    1's are what the Shower switch sends (``preset_words_to_pair``). Part of ``==``, so a
+    changed word is a changed preset.
     """
 
     preset_id: int
     name: str
     is_experience: bool = False
+    valve_words: tuple[str, ...] = ()
 
     @property
     def is_empty(self) -> bool:
@@ -531,8 +581,16 @@ class GcsState:
         The device pushes one of these on every create, edit, rename, and delete, and all
         ten slots after a reboot — so nothing has to poll for preset changes. A delete
         arrives as the same ``presetId`` with an empty name.
+
+        The valve words come from the ``Valve1``…``ValveN`` keys, N = the model's valve
+        count; the push's later slots carry junk and are not read. A push that carries none
+        of those keys keeps the words already held, the way ``is_experience`` is kept: an
+        absent key says nothing about the words, and dropping them would leave the Shower
+        switch "not ready" until the next full read. A key that is present replaces them,
+        a malformed word or a delete's ``000000`` included.
         """
         changed = False
+        slots = range(1, len(self.model.zones) + 1)
         for attribute in envelope.attributes:
             if not isinstance(attribute, dict):
                 continue
@@ -541,6 +599,10 @@ class GcsState:
                 preset_id = int(str(raw_id))
             except (TypeError, ValueError):
                 continue
+            valve_words = _valve_words({n: attribute.get(f"Valve{n}") for n in slots})  # KEEP:push
+            if not any(f"Valve{n}" in attribute for n in slots):
+                held = self.presets.get(preset_id)
+                valve_words = held.valve_words if held is not None else ()
             preset = GcsPreset(
                 preset_id=preset_id,
                 name=str(attribute.get("name") or "").strip(),
@@ -551,6 +613,7 @@ class GcsState:
                     if preset_id in self.presets
                     else False
                 ),
+                valve_words=valve_words,
             )
             if self.presets.get(preset_id) != preset:
                 self.presets[preset_id] = preset
@@ -673,6 +736,7 @@ class GcsState:
                 # Kohler sends this as the string "True"/"False", so `bool(value)` would be
                 # true for both.
                 is_experience=str(entry.get("isExperience")).strip().lower() == "true",
+                valve_words=_preset_list_words(entry, len(self.model.zones)),
             )
         if presets == self.presets:
             return False

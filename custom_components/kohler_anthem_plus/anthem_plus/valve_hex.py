@@ -675,6 +675,47 @@ def preset_to_pair(
     return valve1, preset_valve_to_command(by_index.get("Valve2", {}), VALVE2_PREFIX)
 
 
+def preset_words_to_pair(
+    model: ValveModel,
+    words: "Sequence[str]",
+    *,
+    flow_percent: float | None = None,
+) -> tuple[str, str]:
+    """Build both command words from a preset's stored 3-byte valve words.
+
+    ``words`` is in valve order — index 0 is ``Valve1`` (zone 1, ``VALVE1_PREFIX``), index 1
+    is ``Valve2`` (zone 2, ``VALVE2_PREFIX``); anything beyond is ignored. Each word is
+    decoded with :func:`decode_preset_word` and re-encoded as a command word with the pause
+    flag clear, keeping its outlets and temperature. ``flow_percent=None`` keeps each word's
+    stored flow; a number replaces it on both zones.
+
+    A zone whose word opens no outlet is still sent as an **addressed** word with mask
+    ``0x00`` and its own stored temperature — never the all-zero sentinel, which makes a
+    two-valve system discard the whole command (see :func:`preset_valve_to_command`). A
+    model with no second valve gets ``UNUSED_VALVE_WORD`` for word 2.
+
+    Raises :class:`ValveHexError` when a word the model needs is missing or malformed.
+    """
+    stored = tuple(words or ())
+
+    def _command(index: int, prefix: int) -> str:
+        if index >= len(stored):
+            raise ValveHexError(f"Preset has no Valve{index + 1} word")
+        word = decode_preset_word(stored[index])
+        return encode_word(
+            prefix,
+            word.temperature_celsius,
+            word.flow_percent if flow_percent is None else flow_percent,
+            word.outlet_mask,
+            paused=False,
+        )
+
+    valve1 = _command(0, VALVE1_PREFIX)
+    if not model.uses_valve2:
+        return valve1, UNUSED_VALVE_WORD
+    return valve1, _command(1, VALVE2_PREFIX)
+
+
 # A `preset_word_to_command` used to live here: it built a command word by reading a
 # preset hexString's byte 0 as an outlet mask. **That reading is wrong** — byte 0 carries
 # the temperature high bit and the PRESET_OUTLET_BITS positions, and live data disproved
