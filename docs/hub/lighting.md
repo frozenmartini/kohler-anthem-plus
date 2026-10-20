@@ -2,8 +2,8 @@
 
 > Everything about the HUB's lighting subsystem: the Zigbee coordinator, the pairing
 > API, the **live-tested failure of a Philips Hue bulb on fw 2.88 and 3.13**, and the
-> **Sengled bulb that joined on fw 3.13** (2026-10-06), and **what the hub sends a colour bulb**
-> (2026-10-08).
+> **Sengled bulb that joined on fw 3.13** (2026-10-06), **what the hub sends a colour bulb**
+> (2026-10-08), and **a non-Sengled light that joined** (2026-10-20): the hub is not Sengled-only.
 >
 > Extends [`local_api.md`](local_api.md) §5, which documents the endpoints. This file
 > documents what happens when you actually *use* them against real hardware.
@@ -13,6 +13,25 @@
 > [Limits of this result](#limits-of-this-result).
 
 ---
+
+## ✅ 2026-10-20: the hub is not Sengled-only
+
+An ESP32-C6 test device that presents itself as an ordinary Zigbee light, **not as a Sengled**, joined
+the hub through its own web UI on fw 3.13, was saved into a group, and was switched from the
+touchscreen. Its maker name was `ESPRESSIF`, then `Zigbee Anthema`; its maker code Espressif's
+`0x131B`, not Sengled's `0x1160`; its address the chip's own Espressif one, not in Sengled's
+`B0:CE:18` range. Five pairings that day, each changing one thing, were all accepted.
+
+- **The QR's content does not matter.** On this hub's unsecured network the web UI needs a QR only to
+  start the scan. It took a made-up address (`0123456789ABCDEF`) and plain text (`ZigbeeAnthema`) as
+  readily as a real label. The scan opens joining to every device (a general permit-join), and the
+  hub lists whatever new light joins in that window, so pair one light at a time.
+- **After the save the hub reads three things**: Color Control `CurrentHue` (which decides colour or
+  brightness only, below), Basic `ManufacturerName` and `ApplicationVersion`. It sent no Leave for
+  any of the non-Sengled values.
+- **So the "Sengled only" working conclusion of 2026-10-06 does not hold** (§4, *Limits*). Why the
+  Philips Hue was refused is not known. It has not been retried since the network became
+  unsecured, which is now the leading explanation, untested.
 
 ## ✅ 2026-10-06: a Sengled bulb joined
 
@@ -541,10 +560,10 @@ through the unsecured path with `bulbs: []`.
 | The Zigbee 3.0 join procedure (a 3.0 bulb asks to replace the default link key after joining) | **Ruled out** — the E21-N13A is Zigbee 3.0 and joined |
 | The payload or the path | **Ruled out** — the same `[]` on the same path failed the Hue and admitted both Sengleds |
 | The network mode | **Unlikely** — the 2026-10-05 Hue attempt took the same UI path, warning accepted, as the E11-N1EA that joined; the Hue was refused and the mode did not change |
-| **An identity whitelist in Kohler's firmware** — the `B0:CE:18` OUI, manufacturer code `0x1160`, or the model | **The working conclusion** (owner, 2026-10-06): the hub admits Sengled bulbs only |
+| **An identity whitelist in Kohler's firmware** — the `B0:CE:18` OUI, manufacturer code `0x1160`, or the model | ~~**The working conclusion** (owner, 2026-10-06): the hub admits Sengled bulbs only~~ **Ruled out 2026-10-20**: a light with none of them joined (see the top of this file) |
 
-Strictly, the Hue has not been retried since the network became `"unsecured"`, and which
-identity field the hub checks is not known.
+Strictly, the Hue has not been retried since the network became `"unsecured"`. With the
+whitelist ruled out, that is the leading explanation, untested.
 
 **The corollary below did not hold on 3.13.** *If* a Sengled QR decodes without `$I`, it lands
 in `unscuredBulbs` and hits the §3a bug, which suggested Kohler's own supported brand could not
@@ -668,10 +687,11 @@ warning — and remember `toggle_zigbee` is a *toggle*, not a set.
 - **One hub, one bulb brand, one installation.** The controlled experiments ran on fw 2.88;
   on 3.13 only the web UI's own path was retried (§2d). Nothing here has been reproduced on
   other hardware.
-- **Three bulbs, two brands.** A Philips Hue (Zigbee 3.0) never joined; two Sengleds, one HA 1.2
-  and one Zigbee 3.0, did on 3.13. No third brand has been tried, so "Sengled only" rests on one
-  refused brand.
-- **"Firmware guarded" is a hypothesis, not a finding.** It fits the evidence and the owner
+- **Not Sengled-only (2026-10-20).** A Philips Hue (Zigbee 3.0) never joined; two Sengleds, one HA 1.2
+  and one Zigbee 3.0, did on 3.13, and so did a non-Sengled ESP32-C6 light. No other commercial
+  brand has been tried since the network became unsecured.
+- **"Firmware guarded" is a hypothesis, not a finding**, and since 2026-10-20 a weak one: no
+  identity check was found. It fits the evidence and the owner
   reports no known case of anyone adding third-party lighting to this product, but §6 means
   we cannot see the coordinator's decision, so no mechanism has been demonstrated.
 - **The 2.72-era behaviour is unknown.** `nclpl/anthem_shower` was built against fw 2.72;
