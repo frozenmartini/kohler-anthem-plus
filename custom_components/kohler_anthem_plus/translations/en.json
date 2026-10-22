@@ -25,11 +25,11 @@
       },
       "board_confirm": {
         "title": "Set up {name}",
-        "description": "Home Assistant found the Anthem Plus Lighting board {name} (id {id}) at {host}.\n\nSubmit to take it over. The board accepts this for 10 minutes after it is powered up, or after a short press of its button. If Home Assistant says the window is closed, press the board's button once, then Submit again."
+        "description": "Home Assistant found the Zigbee Anthema board named {name} (id {id}) at {host}.\n\nSubmit to take it over. The board accepts this for 10 minutes after it is powered up, or after a short press of its button. If Home Assistant says the window is closed, press the board's button once, then Submit again."
       },
       "board_reauth": {
         "title": "Reconnect {name}",
-        "description": "The board {name} at {host} no longer accepts this Home Assistant.\n\nHold the board's button for 10 seconds, until its light blinks fast, then Submit. This clears only the board's claim; its Wi-Fi, Zigbee pairing and settings stay as they are."
+        "description": "The board {name} at {host} no longer accepts this Home Assistant.\n\nHold the board's button for 10 seconds, until its light flashes rapidly (red on newer boards), then Submit. This clears only the board's claim; its Wi-Fi, Zigbee pairing and settings stay as they are."
       }
     },
     "error": {
@@ -44,9 +44,9 @@
       "already_configured": "This Kohler account is already set up.",
       "reauth_successful": "Reconnected successfully.",
       "board_already_configured": "This board is already set up.",
-      "board_already_claimed": "This board belongs to another Home Assistant, or to this one before it was rebuilt. Hold the board's button for 10 seconds until its light blinks fast, then add it again.",
+      "board_already_claimed": "This board belongs to another Home Assistant, or to this one before it was rebuilt. Hold the board's button for 10 seconds until its light flashes rapidly (red on newer boards), then add it again.",
       "board_core_too_old": "Light boards need Home Assistant 2024.11 or later.",
-      "not_kohlerlight": "This device did not identify itself as an Anthem Plus Lighting board.",
+      "not_a_board": "This device did not identify itself as a Zigbee Anthema board.",
       "unsupported_api": "This board runs firmware that speaks a different version of the board protocol. Update the board's firmware or this integration.",
       "ipv6_not_supported": "The board was found only by an IPv6 address, which is not supported. Make sure the board has an IPv4 address on your network."
     },
@@ -55,7 +55,7 @@
   "options": {
     "step": {
       "init": {
-        "title": "Anthem Plus Lighting",
+        "title": "Zigbee Anthema board",
         "description": "{unknown_lights}",
         "data": {
           "mirror_lights": "Mirrors these lights"

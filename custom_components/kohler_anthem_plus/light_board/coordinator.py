@@ -51,8 +51,8 @@ _COMMAND_ERRORS = {
     "busy": "is installing an update. Try again when it is done",
     "storage": "could not save the change. Nothing was changed",
     "not_found": "does not know this command. Its firmware may be too old",
-    "rejoining": "is rejoining its saved network. Erase it to pair it with another hub",
-    "already_joined": "is already joined to a hub. Erase it to pair it with another",
+    "rejoining": "is rejoining its saved network. Erase it to pair it with another Zigbee controller",
+    "already_joined": "is already joined to a Zigbee controller. Erase it to pair it with another",
     "wrong_role": "is not in the role this needs",
     "no_press": "has no press to release",
 }

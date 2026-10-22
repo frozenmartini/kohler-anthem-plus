@@ -201,9 +201,13 @@ class BoardApi:
     async def info(self) -> dict[str, Any]:
         return await self._request("GET", "/info")
 
-    async def identify(self, seconds: int = 5) -> None:
-        """Blink the board's LED, so the user can tell which board this is."""
-        await self._request("POST", "/identify", params={"s": str(int(seconds))})
+    async def identify(self, seconds: int = 5, rgb: str | None = None) -> None:
+        """Light the board's LED, so the user can tell which board this is. ``rgb`` is
+        six hex digits; a board before firmware 0.7.0 ignores it."""
+        params = {"s": str(int(seconds))}
+        if rgb is not None:
+            params["rgb"] = rgb.upper()
+        await self._request("POST", "/identify", params=params)
 
     # ------------------------------------------------------------------ #
     # Ownership (the board protocol §3)

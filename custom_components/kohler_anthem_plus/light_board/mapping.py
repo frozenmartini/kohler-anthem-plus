@@ -14,6 +14,7 @@ so they are tested offline.
   in the shape of a ``POST /light`` body (``hub_to_target``), and a change within the
   tolerances of it is an echo. The tolerances cover a light that reports percent (level
   120 comes back as 119–122) and the hub's ten brightness steps, so no table is needed.
+  The hub's hue/sat against a light that reports x/y is compared in x/y (``_hs_to_xy``).
 * **The Shortcut switch's attributes** (``press_attributes``): the press count, who
   released the last press, and the tap's brightness and colour, read from the hub object
   through ``hub_to_service`` as if for a light that takes every colour mode.
@@ -25,6 +26,7 @@ value of the wrong type or out of range is left out.
 
 from __future__ import annotations
 
+import colorsys
 import math
 import types
 from collections.abc import Iterable, Mapping
@@ -248,10 +250,46 @@ def lights_to_board(states: Iterable[Any]) -> dict[str, Any]:
     return body
 
 
+def _hs_to_xy(pair: Any) -> tuple[int, int] | None:
+    """The hub's ``[hue 0–254, sat 0–254]`` as ``(x, y)`` in 0–65535, or ``None`` for junk.
+
+    Home Assistant's own arithmetic, copied from ``homeassistant/util/color.py``
+    (``color_hs_to_xy`` = ``color_RGB_to_xy(*color_hs_to_RGB(h, s))``, through
+    ``color_hsv_to_RGB`` and ``color_RGB_to_xy_brightness``, no gamut), because this module
+    imports nothing from Home Assistant. A light given ``hs_color`` by HA reports the
+    ``xy_color`` this gives, rounded to three places as HA rounds it, so the hub's colour and
+    the light's report compare exactly. Black gives ``(0, 0)``, as HA's does.
+    """
+    hs = _pair(pair)
+    if hs is None or not (0 <= hs[0] <= _HS_MAX and 0 <= hs[1] <= _HS_MAX):
+        return None
+    hue, sat = hs[0] * 360 / _HS_MAX, hs[1] * 100 / _HS_MAX
+    # color_hsv_to_RGB(hue, sat, 100): 8-bit RGB.
+    rgb = colorsys.hsv_to_rgb(hue / 360, sat / 100, 100 / 100)
+    i_r, i_g, i_b = (round(channel * 255) for channel in rgb)
+    if i_r + i_g + i_b == 0:
+        return 0, 0
+    # color_RGB_to_xy_brightness: gamma correction, then the wide RGB D65 matrix.
+    r, g, b = (_gamma(channel / 255) for channel in (i_r, i_g, i_b))
+    x_ = r * 0.664511 + g * 0.154324 + b * 0.162028
+    y_ = r * 0.283881 + g * 0.668433 + b * 0.047685
+    z_ = r * 0.000088 + g * 0.072310 + b * 0.986039
+    x = round(x_ / (x_ + y_ + z_), 3)
+    y = round(y_ / (x_ + y_ + z_), 3)
+    return round(x * _XY_SCALE), round(y * _XY_SCALE)
+
+
+def _gamma(value: float) -> float:
+    """``color_RGB_to_xy_brightness``'s gamma correction of one channel in 0–1."""
+    return pow((value + 0.055) / (1.0 + 0.055), 2.4) if (value > 0.04045) else (value / 12.92)
+
+
 def states_match(a: Any, b: Any) -> bool:
     """Whether two bodies are the same state within the tolerances. ``on`` is always
     compared. Any other field missing on either side is ignored, except that two
-    different colour keys (``ct`` on one side, ``hs`` on the other) are a difference."""
+    different colour keys (``ct`` on one side, ``hs`` on the other) are a difference.
+    ``hs`` against ``xy`` is not: the ``hs`` side is converted (``_hs_to_xy``) and the two
+    compared in ``xy`` (a light given the hub's hue/sat may report x/y)."""
     a = a if isinstance(a, Mapping) else {}
     b = b if isinstance(b, Mapping) else {}
     if a.get("on") != b.get("on"):
@@ -260,8 +298,18 @@ def states_match(a: Any, b: Any) -> bool:
         return False
     colour_a = [key for key in _COLOUR_KEYS if key in a]
     colour_b = [key for key in _COLOUR_KEYS if key in b]
-    if colour_a and colour_b and colour_a != colour_b:
+    hs_xy = len(colour_a) == len(colour_b) == 1 and sorted(colour_a + colour_b) == ["hs", "xy"]
+    if colour_a and colour_b and colour_a != colour_b and not hs_xy:  # GUARD:space
         return False
+    if hs_xy:
+        hs_side, xy_side = (a, b) if colour_a == ["hs"] else (b, a)
+        converted, reported = _hs_to_xy(hs_side.get("hs")), _pair(xy_side.get("xy"))
+        tolerance = TOL_XY  # TOL:xy
+        if converted is not None and reported is not None and any(
+            abs(mine - theirs) > tolerance
+            for mine, theirs in zip(converted, reported, strict=True)
+        ):
+            return False
     if not _near(a.get("ct"), b.get("ct"), TOL_CT):
         return False
     for key, tolerance in (("hs", TOL_HS), ("xy", TOL_XY)):
@@ -297,13 +345,13 @@ _ANY_LIGHT = types.SimpleNamespace(
 def press_attributes(button: Mapping | Any, hub: Mapping | Any) -> dict[str, Any]:
     """The Shortcut switch's attributes, from the board's ``button`` and ``hub`` objects.
 
-    ``press`` (the count since the board started) and ``released_by`` (``ha``, ``hub``,
-    ``timeout``) from the button; ``brightness`` and one of ``color_temp_kelvin``,
-    ``hs_color``, ``xy_color`` from what the touchscreen last sent, in the units a light
-    takes. They follow the hub object as it is now, not a copy kept from the press: a
-    change while the press is held is part of that press. When the hub last said Off, or
-    has no usable ``on``, there are no light values. A key is present only when its value
-    is known, and junk never raises.
+    ``press`` (the count since the board started) and ``released_by`` (``api``, ``zigbee``,
+    ``timeout``; ``ha`` and ``hub`` from a board before firmware 0.7.0) from the button;
+    ``brightness`` and one of ``color_temp_kelvin``, ``hs_color``, ``xy_color`` from what the
+    touchscreen last sent, in the units a light takes. They are read from the hub object as
+    it is now, not a copy kept from the press: a change while the press is held is part of
+    that press. When the hub last said Off, or has no usable ``on``, there are no light
+    values. A key is present only when its value is known, and junk never raises.
     """
     button = button if isinstance(button, Mapping) else {}
     data: dict[str, Any] = {}

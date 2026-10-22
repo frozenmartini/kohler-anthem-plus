@@ -14,9 +14,14 @@ number: the hub's last command may be hours old, and a restart must not turn the
 lights to it. A board that rebooted counts from zero again, so a lower number re-seeds.
 After either, and on the first state after a lost link, the lights are compared with the
 board's own light and posted when they differ (a change missed while HA or the board was
-away), and when the role changes into ``mirror``. On a reconnect where the hub moved too, the
-hub wins. While a mirrored light has not loaded yet (a registered entity with no state, or Core's
-restored placeholder), nothing is posted; a light HA no longer knows counts as off.
+away), and when the role changes into ``mirror``. The board's uptime going back counts as a
+reboot too: a board whose number was still zero shows no lower one. On a reconnect where the
+hub moved too, the hub wins. While a mirrored light has not loaded yet (a registered entity
+with no state, or Core's restored placeholder), nothing is posted; a light HA no longer
+knows counts as off. A hub
+command to a group that was off and stays off (a colour or a level the touchscreen does not
+show) is not applied: the lights stay as they are. A post the board did not answer is sent
+again at the board's next state, by the same compare-and-post.
 
 **No loops.** Each direction remembers the last state it sent, quantised (``mapping``),
 and a light change within tolerance of either is dropped. The board itself ignores a
@@ -87,6 +92,12 @@ class Mirror:
         self._last_role: str | None = None
         self._last_from_hub: dict[str, Any] | None = None
         self._last_sent: dict[str, Any] | None = None
+        # The hub object and the board's uptime at the last judged state: an off group
+        # that stays off, and a board that restarted, are read against them.
+        self._last_hub: dict[str, Any] | None = None
+        self._last_uptime: int | None = None
+        # A post the board did not answer: the next judged state reconciles.
+        self._pending = False
         # Set by ``on_lost``: the next state is a reconnect.
         self._lost = False
         self._closed = False
@@ -158,15 +169,24 @@ class Mirror:
             # No hub counter (a board too old for the Mirror): nothing to go by.
             return
         reconnect, self._lost = self._lost, False
+        # A post the board did not answer: one more reason to reconcile, never a second
+        # reconcile for the same state (the seed and a reboot reconcile anyway, and a hub
+        # command wins, as on a reconnect).
+        pending, self._pending = self._pending, False
         active = self._active(state)
         previous_role, self._last_role = self._last_role, state.role
+        previous_hub, self._last_hub = self._last_hub, dict(state.hub)
+        uptime, last_uptime = state.uptime_s, self._last_uptime
+        self._last_uptime = uptime
         if self._last_seq is None:
             # The first state since the start: seed only. Never apply it.
             self._last_seq = seq
             if active:
                 self._schedule(self._reconcile(dict(state.light)))
-        elif seq < self._last_seq:
-            # The board rebooted and counts again from zero.
+        elif seq < self._last_seq or (uptime is not None and last_uptime is not None and uptime < last_uptime - 5):  # GUARD:uptime
+            # The board rebooted and counts again from zero, or restarted before the hub's
+            # next command (its uptime went back; a few seconds' slack between a poll and
+            # the stream).
             self._last_seq = seq
             if active:
                 self._schedule(self._reconcile(dict(state.light)))
@@ -174,9 +194,22 @@ class Mirror:
             # A hub command; after a lost link too: the hub wins when both moved.
             self._last_seq = seq
             if active:
-                self._schedule(self._apply_hub(dict(state.hub)))
-        elif active and (reconnect or previous_role != _ROLE_MIRROR):
-            # After a lost link, or the role has just become mirror: as at a start.
+                if hub_to_target(previous_hub).get("on") == 0 and hub_to_target(state.hub).get("on") == 0:  # GUARD:offoff
+                    # A colour or a level written to a group that is off and stays off:
+                    # nothing changed on the touchscreen, so nothing changes on the lights.
+                    _LOGGER.debug(
+                        "Light board %s: hub command %d changed an off group; nothing applied",
+                        self._name, seq,
+                    )
+                    if reconnect or pending or previous_role != _ROLE_MIRROR:  # RECONCILE:offoff
+                        # The last branch's reason came with it: the board is shown what
+                        # the lights did while it was away. One reconcile, no apply.
+                        self._schedule(self._reconcile(dict(state.light)))
+                else:
+                    self._schedule(self._apply_hub(dict(state.hub)))
+        elif active and (reconnect or pending or previous_role != _ROLE_MIRROR):
+            # After a lost link, a post the board did not answer, or the role has just
+            # become mirror: as at a start.
             self._schedule(self._reconcile(dict(state.light)))
 
     def _active(self, state: BoardState | None) -> bool:
@@ -209,7 +242,7 @@ class Mirror:
 
     async def _call_light(self, entity_id: str, hub: dict[str, Any]) -> None:
         """One light. A light that is unavailable or refuses is warned about once, and
-        the others still follow the hub."""
+        the others still follow Anthem+."""
         light = self.hass.states.get(entity_id)
         if light is None or light.state == "unavailable":
             self._warn_once(entity_id, "is unavailable")
@@ -232,7 +265,7 @@ class Mirror:
             return
         self._warned.add(entity_id)
         _LOGGER.warning(
-            "Light board %s: %s %s; the other mirrored lights still follow the hub",
+            "Light board %s: %s %s; the other mirrored lights still follow Anthem+",
             self._name, entity_id, what,
         )
 
@@ -303,23 +336,38 @@ class Mirror:
             await self._post(lights_to_board(self._light_states()))
 
     async def _post_or_warn(self, body: dict[str, Any]) -> None:
-        """The Mirror's own posts: a refusal is one warning, and the Mirror carries on."""
+        """The Mirror's own posts: a refusal is one warning, and the Mirror carries on.
+        A board that did not answer has not refused: the next state it sends reconciles
+        (``_judge``), so the change is not lost."""
         from homeassistant.exceptions import HomeAssistantError  # noqa: PLC0415
 
+        failure: dict[str, str] = {}
         try:
-            await self._post(body)
+            await self._post(body, failure)
         except HomeAssistantError as err:
             _LOGGER.warning("%s. The mirrored lights' state was not sent", err)
+            if failure.get("code") == "unreachable":  # GUARD:unanswered
+                self._pending = True  # PENDING:set
 
-    async def _post(self, body: dict[str, Any]) -> None:
+    async def _post(self, body: dict[str, Any], failure: dict[str, str] | None = None) -> None:
         """``POST /light``. ``_last_sent`` is set only once the board has accepted it: a
         failed post, or one the board ignored, is not remembered, so the same change is
-        sent next time. Not retried, except the one re-check of an ignored post."""
+        sent next time. Not retried, except the one re-check of an ignored post.
+
+        ``failure`` receives the board's error code: ``coordinator.command`` turns the
+        error into a ``HomeAssistantError`` without it."""
+        from .api import BoardApiError  # noqa: PLC0415 - see the imports above
+
         answer: dict[str, Any] = {}
         api = self._coordinator.api
 
         async def _send() -> None:
-            answer.update(await api.light(**body))
+            try:
+                answer.update(await api.light(**body))
+            except BoardApiError as err:
+                if failure is not None:
+                    failure["code"] = err.code
+                raise
 
         await self._coordinator.command(_send, errors=_POST_ERRORS)
         self._last_from_hub = None  # the board answered: the hub's echo is no longer pending
@@ -363,6 +411,8 @@ class Mirror:
             "last_seq": self._last_seq,
             "last_from_hub": _copy(self._last_from_hub),
             "last_sent": _copy(self._last_sent),
+            "pending": self._pending,
+            "last_uptime": self._last_uptime,
         }
 
 

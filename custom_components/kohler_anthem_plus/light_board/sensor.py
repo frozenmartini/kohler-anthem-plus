@@ -42,7 +42,7 @@ SENSORS = (
     # Seconds since the last frame from the hub: the board's watchdog view.
     BoardSensorDescription(
         key="hub_last_seen",
-        name="Hub last seen",
+        name="Anthem+ last seen",
         icon="mdi:timer-sand",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.SECONDS,

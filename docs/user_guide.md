@@ -665,7 +665,7 @@ move files you want to keep first.
 
 ### Light boards: Mirror
 
-An Anthem Plus Lighting board joins the controller's Zigbee network as a light in one of its
+A **Zigbee Anthema board** joins the controller's Zigbee network as a light in one of its
 light groups, and is its own device in Home Assistant. In the **Mirror** role (the board's
 **Role** setting) it keeps that group and your real lights in step: what the touchscreen does
 to the group, Home Assistant does to the lights, and when the lights change some other way — a
@@ -689,14 +689,15 @@ the automation again for the same tap.
 The automation can treat the tile in one of two ways:
 
 * **As a button:** the automation runs on Off → On and, as its last action, turns the Shortcut
-  switch off. That releases the press and clears the tile (a later board firmware makes the tile
-  blink twice first).
+  switch off. That releases the press and clears the tile.
 * **As a switch:** the tile stays on until it is tapped off on the touchscreen, which turns the
   switch off. The automation adds a second State trigger, from **On** to **Off**.
 
 The board's **Release after** setting releases a press on its own after that many seconds, 0 for
 never; set it to 0 for either way on today's firmware. The `released_by` attribute says who
-released the last press: `ha`, `hub` (the touchscreen) or `timeout`, and `none` until the first
+released the last press: `api` (Home Assistant released it; `ha` on a board running
+firmware before 0.7.0), `zigbee` (the Anthem+ touchscreen; `hub` on a board running firmware
+before 0.7.0) or `timeout`, and `none` until the first
 release since the board started. The switch also carries `press` (a count since the board
 started) and the tap's `brightness` and colour (`color_temp_kelvin`, `hs_color` or `xy_color`).
 The brightness and colour are gone once the touchscreen turns the tile off, so read them on the

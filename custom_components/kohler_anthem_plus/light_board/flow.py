@@ -1,6 +1,7 @@
 """Config-flow steps for a light board: found by zeroconf, claimed with one press.
 
-A board announces itself as ``_kohlerlight._tcp`` (the board protocol §2). Home Assistant
+A board announces itself as ``_zigbee-anthema._tcp`` (the board protocol §2; the old
+``_kohlerlight._tcp`` is still accepted). Home Assistant
 offers it under Discovered; Configure shows ``board_confirm``, and Submit claims the board
 (``POST /claim``), which works only while its claim window is open: ten minutes after
 power-up or after a press of its button. The token the claim returns is stored in the
@@ -81,7 +82,7 @@ class LightBoardFlowMixin:
         txt = discovery_info.properties or {}
         board_id = _txt(txt, "id")
         if not board_id:
-            return self.async_abort(reason="not_kohlerlight")
+            return self.async_abort(reason="not_a_board")
         # Before the address update below: an IPv6 host must never be written into an
         # entry (the client builds IPv4 URLs). A set-up board keeps its last address.
         if discovery_info.ip_address.version == 6:
@@ -235,7 +236,7 @@ def _txt(txt: dict[str, Any], key: str) -> str:
 
 
 def _instance_name(discovery_info: ZeroconfServiceInfo) -> str:
-    """``Anthem Plus Lighting 33c544._kohlerlight._tcp.local.`` → the board's name."""
+    """``Zigbee Anthema 33c544._zigbee-anthema._tcp.local.`` → the board's name."""
     name = discovery_info.name or ""
     suffix = f".{discovery_info.type}" if discovery_info.type else ""
     if suffix and name.endswith(suffix):

@@ -82,7 +82,7 @@ _REMOVED_UNIQUE_ID_SUFFIXES = (
 # Entity domains whose registry rows of this entry are all removed. 0.5.0 created three
 # `Light group` *lights*; 0.5.1 shows the same groups as read-only binary sensors and reuses
 # their unique ids (`_light_group_a`..`_c`) in the `binary_sensor` domain, so a suffix cannot
-# tell the old rows from the new ones, but the domain can. The future Anthem Plus Lighting
+# tell the old rows from the new ones, but the domain can. The future Zigbee Anthema
 # device must take "light" off this list when it adds lights, or they would be purged at
 # every setup.
 _REMOVED_DOMAINS = ("light",)

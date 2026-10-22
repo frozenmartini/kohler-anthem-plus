@@ -1,9 +1,11 @@
 """The base for a light board's entities: one device per board, owned by its entry.
 
-The board is its own device, never merged with a Kohler one: it is an M5Stack NanoC6 of
-this project's, not Kohler's product, and it fails on its own schedule. It is shown as
-connected via the Anthem Plus controller when exactly one is loaded
-(``coordinator.hub_device_id``), with the device id, never the deprecated tuple.
+The board is its own device, never merged with a Kohler one: it is a Zigbee Anthema board
+(an M5Stack NanoC6), not Kohler's product, and it fails on its own schedule. Since Home
+Assistant 2026.8 a device belongs to one config entry, so boards on separate entries
+cannot share one device card; each keeps its own. It is shown as connected via the Anthem
+Plus controller when exactly one is loaded (``coordinator.hub_device_id``), with the
+device id, never the deprecated tuple.
 """
 
 from __future__ import annotations
@@ -30,8 +32,8 @@ class BoardEntity(CoordinatorEntity[BoardCoordinator]):
             # The board's own name; the entry title (its name at the claim) until the
             # first state.
             name=(state.name if state else None) or coordinator.board_name,
-            manufacturer="Kohler Anthem Plus project",
-            model="Light board",
+            manufacturer="Zigbee Anthema",
+            model="Zigbee Anthema board",
             model_id="nanoc6",
             hw_version="M5Stack NanoC6",
             serial_number=coordinator.board_id,

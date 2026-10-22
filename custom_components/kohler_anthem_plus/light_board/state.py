@@ -63,7 +63,8 @@ class BoardState:
 
     @property
     def hub(self) -> dict[str, Any]:
-        return _dict(self.raw.get("hub"))
+        raw = self.raw
+        return _dict(raw["controller"] if "controller" in raw else raw.get("hub"))  # WIRE:controller
 
     @property
     def button(self) -> dict[str, Any]:
@@ -140,6 +141,11 @@ class BoardState:
     def ieee(self) -> str | None:
         return _str(self.zigbee.get("ieee"))
 
+    @property
+    def group(self) -> str | None:
+        """The controller's light group the board sits in (``"0x000A"``), or ``None``."""
+        return _str(self.zigbee.get("group"))
+
     # -- hub: what the hub has asked for (the Mirror reacts to ``seq``) ---------- #
     @property
     def hub_seq(self) -> int | None:
@@ -204,7 +210,9 @@ class BoardState:
 
     @property
     def light_by(self) -> str | None:
-        """Who set the light last: ``hub``, ``ha``, ``self`` or ``restore``."""
+        """Who set the light last: ``zigbee`` (the Zigbee controller), ``api`` (HA's own
+        change), ``self`` or ``restore``. A board before firmware 0.7.0 sends ``hub`` for
+        ``zigbee`` and ``ha`` for ``api``."""
         return _str(self.light.get("by"))
 
     # -- button (the Shortcut role) ------------------------------------------ #
@@ -221,5 +229,6 @@ class BoardState:
 
     @property
     def release_by(self) -> str | None:
-        """Who released the last press: ``ha``, ``hub``, ``timeout``, or ``none``."""
+        """Who released the last press: ``api`` (or ``ha`` from a board before 0.7.0),
+        ``zigbee`` (or ``hub``), ``timeout``, or ``none``."""
         return _str(self.button.get("release_by"))
