@@ -34,6 +34,9 @@ CLAIM_TIMEOUT_SECONDS = 15
 # The event stream: the board sends ``: ping`` every 15 seconds, so this much silence
 # means the link is dead (the board protocol §5).
 STREAM_READ_TIMEOUT_SECONDS = 45
+# The firmware push (``POST /update``): 13-18 s on the bench for the whole image and its
+# answer; a weak link takes longer.
+UPDATE_TIMEOUT_SECONDS = 120
 
 
 class BoardApiError(Exception):
@@ -143,17 +146,25 @@ class BoardApi:
         body: dict[str, Any] | None = None,
         params: dict[str, str] | None = None,
         timeout: aiohttp.ClientTimeout,
+        data: bytes | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> AsyncIterator[aiohttp.ClientResponse]:
         """A response with a success status. Errors while it is read, as a stream is,
-        become ``BoardApiError`` the same way as errors before it."""
-        headers = {}
+        become ``BoardApiError`` the same way as errors before it.
+
+        ``data`` is a raw body, sent instead of ``body``'s JSON (aiohttp takes one or the
+        other); only the firmware push sends one."""
+        headers: dict[str, str] = {}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
+        if extra_headers:
+            headers.update(extra_headers)
         try:
             async with self._session.request(
                 method,
                 f"{self._base}{path}",
-                json=body,
+                json=body if data is None else None,
+                data=data,
                 params=params,
                 headers=headers,
                 # A redirect would carry the token somewhere the board did not send it.
@@ -307,8 +318,64 @@ class BoardApi:
             raise
         return True
 
+    # ------------------------------------------------------------------ #
+    # Firmware (the board protocol §6.5)
+    # ------------------------------------------------------------------ #
+    async def update(self, image: bytes, sha256_hex: str) -> dict[str, Any] | None:
+        """``POST /update``: push a firmware image the caller has already checked.
+
+        The board hashes the body as it writes it and refuses one that does not match
+        ``X-Firmware-SHA256`` (``sha_mismatch``), so the digest is checked twice. On
+        success the board answers ``{"ok": true, "version": …}`` and reboots two seconds
+        later; that dict is returned.
+
+        ``None`` means the answer was lost: the connection was made and the body went (or
+        may have gone), but no readable answer came back. The board may be installing, so
+        this is not a refusal: the caller waits for ``board.fw``. A failure in the connect
+        phase raises ``unreachable``, because then nothing was sent. A refusal raises with
+        the board's code, as every other call does."""
+        headers = {"Content-Type": "application/octet-stream"}
+        headers["X-Firmware-SHA256"] = sha256_hex  # HEADER:sha
+        try:
+            async with self._response(
+                "POST",
+                "/update",
+                data=image,
+                extra_headers=headers,
+                timeout=aiohttp.ClientTimeout(
+                    total=UPDATE_TIMEOUT_SECONDS, sock_connect=REQUEST_TIMEOUT_SECONDS
+                ),
+            ) as resp:
+                try:
+                    data = await resp.json(content_type=None)
+                except (ValueError, aiohttp.ContentTypeError):
+                    return None
+                return data if isinstance(data, dict) else None
+        except BoardApiError as err:
+            if _body_was_sent(err):  # LOST200
+                return None
+            raise
+
     async def reboot(self) -> None:
         await self._request("POST", "/reboot")
+
+
+def _body_was_sent(err: BoardApiError) -> bool:
+    """Whether a failed push may have reached the board (the lost 200 of the board
+    protocol §6.5).
+
+    aiohttp has no "request written" flag, so the line is drawn by the error's class: a
+    refused connection, a name that does not resolve, or a timeout while connecting
+    (``ClientConnectorError``, ``ConnectionTimeoutError``) sent nothing. Any other loss of
+    the link (a read timeout, a reset, a dropped connection) came after the connection was
+    made. A ``5xx`` with no error of the board's own is counted as after too."""
+    if err.code != "unreachable":
+        return False
+    if err.status is not None:
+        return True
+    return not isinstance(
+        err.__cause__, (aiohttp.ClientConnectorError, aiohttp.ConnectionTimeoutError)
+    )
 
 
 async def _error_from(resp: aiohttp.ClientResponse) -> BoardApiError:

@@ -13,7 +13,9 @@ Core 2026.12 that may not be combined with an update listener.
 HA owns the board's one device card and its entities, fed by the board's event stream
 (``coordinator.BoardCoordinator``). The stream runs as the entry's background task, so
 unloading the entry ends it. In role Shortcut the device also carries the Shortcut switch
-(``light_board/switch.py``), available only in that role.
+(``light_board/switch.py``), available only in that role. Each board also gets a Firmware
+update entity (``light_board/update.py``); the releases coordinator it reads is shared by
+every board and lives at ``hass.data[RELEASES_KEY]``, never in the accounts' dict.
 
 The entry's one option, "Mirrors these lights" (``OPT_MIRROR_LIGHTS``), is set in its
 options flow (``flow.LightBoardOptionsFlow``), which reloads the entry itself on save:
@@ -36,6 +38,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .api import DEFAULT_PORT, BoardApi, BoardApiError
 from .coordinator import BoardCoordinator
 from .mirror import Mirror
+from .releases import async_get_releases
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +67,7 @@ PLATFORMS: list[Platform] = [
     Platform.SELECT,
     Platform.SENSOR,
     Platform.SWITCH,
+    Platform.UPDATE,
 ]
 
 
@@ -93,6 +97,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_create_background_task(
         hass, coordinator.stream.run(), f"light board {entry.title} events"
     )
+    # The first board starts the shared releases check (in the background: never waits
+    # on GitHub) before its Firmware entity loads.
+    async_get_releases(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 

@@ -704,6 +704,27 @@ The brightness and colour are gone once the touchscreen turns the tile off, so r
 Off → On trigger. Turning the switch on from Home Assistant does nothing, and it is unavailable
 while the board is in another role.
 
+### Light boards: Firmware
+
+Each board has a **Firmware** update card on its device page. It shows the version the board runs
+and the newest published release of Zigbee Anthema (`frozenmartini/zigbee-anthema` on GitHub), with
+its release notes. Home Assistant checks for a new release every 6 hours, without an account or
+token. If GitHub cannot be reached it keeps the last answer and logs one warning; until it has had
+a first answer it tries again every 15 minutes.
+
+**Install** downloads the release's image and its `SHA256SUMS`, checks the image against them, and
+only then sends it to the board, which checks it again before it switches over. The card shows the
+board's progress while the image arrives, then says *installing* while the board restarts, and
+finishes when the board reports the new version. Only the latest release can be installed. The
+board keeps its previous firmware, and goes back to it by itself if the new one does not start
+properly.
+
+If the download fails or does not match, the install stops with the reason and nothing on the
+board changes. If the board refuses the image, the card stops and the log says why. If the board
+has not reported the new version within 11 minutes, the card stops showing *installing* and a
+warning in the log names the version the board does report: wait until the board is online again,
+check which version the card shows, and press **Install** again if it is still the old one.
+
 ## Requirements
 
 * Home Assistant **2024.4** or later

@@ -6,7 +6,26 @@ Assistant itself needs: the domain, config-entry keys, and tuning.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 DOMAIN = "kohler_anthem_plus"
+
+# Zigbee Anthema's firmware releases, read for the light boards' Firmware update entity
+# (``light_board/releases.py``, ``light_board/update.py``). One shared coordinator for the
+# whole integration, stored at ``hass.data[RELEASES_KEY]`` — never under
+# ``hass.data[DOMAIN]``, which the unload, services and diagnostics code read as "the
+# accounts".
+ZIGBEE_ANTHEMA_REPO = "frozenmartini/zigbee-anthema"
+ZIGBEE_ANTHEMA_RELEASES_URL = (
+    f"https://api.github.com/repos/{ZIGBEE_ANTHEMA_REPO}/releases/latest"
+)
+RELEASES_INTERVAL = timedelta(hours=6)
+# Until the first answer (GitHub or the network not up when Home Assistant starts).
+RELEASES_RETRY_INTERVAL = timedelta(minutes=15)
+RELEASES_KEY = f"{DOMAIN}_zigbee_anthema_releases"
+# How long the card says "installing" without the board reporting the new version: the
+# first-start check's 10-minute Zigbee window plus a minute.
+INSTALL_WAIT_SECONDS = 660
 
 # Device display names. These also decide entity_id prefixes, because Home Assistant builds
 # entity ids from the device name plus the entity name — so "Anthem Valve" + "Outlet 1"

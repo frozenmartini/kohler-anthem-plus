@@ -232,3 +232,25 @@ class BoardState:
         """Who released the last press: ``api`` (or ``ha`` from a board before 0.7.0),
         ``zigbee`` (or ``hub``), ``timeout``, or ``none``."""
         return _str(self.button.get("release_by"))
+
+    # -- update (the firmware push, the board protocol §5 and §6.5) ------------ #
+    @property
+    def update_state(self) -> str | None:
+        """``idle``, ``receiving``, ``verifying`` or ``rebooting``."""
+        return _str(self.update.get("state"))
+
+    @property
+    def update_percent(self) -> int | None:
+        """How much of the image has arrived, while ``receiving``."""
+        return _int(self.update.get("percent"))
+
+    @property
+    def update_version(self) -> str | None:
+        """The version being installed, once the board has read it from the image."""
+        return _str(self.update.get("version"))
+
+    @property
+    def update_error(self) -> str | None:
+        """The code of the last refusal after the image started (``sha_mismatch`` …).
+        It stays until the next update starts."""
+        return _str(self.update.get("error"))

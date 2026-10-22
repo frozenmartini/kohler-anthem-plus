@@ -50,6 +50,7 @@ from .const import (
     CONF_REFRESH_TOKEN,
     CONF_TENANT_ID,
     DOMAIN,
+    RELEASES_KEY,
 )
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .light_board import entry as board_entry
@@ -250,19 +251,22 @@ def _coordinator(
     return hass.data[DOMAIN][entry.entry_id]
 
 
-def _board_diagnostics(entry: ConfigEntry) -> dict[str, Any]:
+def _board_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     """A light board: its entry data without the token, its options (the mirrored
     lights' entity ids), the last state it sent, and what its Mirror remembers. The board
     masks its webhook in the state itself; nothing else there is secret."""
     coordinator = getattr(entry, "runtime_data", None)
     data = getattr(coordinator, "data", None)
     mirror = getattr(coordinator, "mirror", None)
+    # Not async_get_releases: a diagnostics download must not start a fetch.
+    releases = hass.data.get(RELEASES_KEY)
     return {
         "kind": board_entry.KIND_LIGHT_BOARD,
         "entry": async_redact_data(dict(entry.data), board_entry.TO_REDACT),
         "options": async_redact_data(dict(entry.options), board_entry.TO_REDACT),
         "state": data.raw if data is not None else None,
         "mirror": mirror.diagnostics() if mirror is not None else None,
+        "releases": releases.diagnostics() if releases is not None else None,
     }
 
 
@@ -271,7 +275,7 @@ async def async_get_config_entry_diagnostics(
 ) -> dict[str, Any]:
     """Diagnostics from the integration card."""
     if board_entry.is_board_entry(entry):
-        return _board_diagnostics(entry)
+        return _board_diagnostics(hass, entry)
     return _build(_coordinator(hass, entry), "config_entry")
 
 
@@ -280,7 +284,7 @@ async def async_get_device_diagnostics(
 ) -> dict[str, Any]:
     """Diagnostics from any device page — same report, whichever button was pressed."""
     if board_entry.is_board_entry(entry):
-        return _board_diagnostics(entry)
+        return _board_diagnostics(hass, entry)
     coordinator = _coordinator(hass, entry)
     requested_for = "unknown_device"
     for domain, identifier in device.identifiers:
