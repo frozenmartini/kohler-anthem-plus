@@ -950,6 +950,13 @@ class Valve:
             presets = await self.client.async_get_gcs_presets(
                 self.gcs_device.device_id
             )
+            # A reply with no preset list read nothing, and `apply_preset_list` says only
+            # "unchanged" for it — the reconcile calls the same reply incomplete. Count it as
+            # the failure it is, or the switch stays "not ready" with no WARNING and no retry.
+            if not isinstance(presets, dict) or not isinstance(
+                presets.get("gcsPresetExperienceDetails"), list
+            ):
+                raise KohlerError("Kohler's reply carried no preset list")
             self.gcs_state.apply_preset_list(presets)
         except KohlerError as err:
             _LOGGER.warning(
@@ -1147,6 +1154,12 @@ class Valve:
                 _LOGGER.debug("GCS preset re-read failed: %s", err)
                 continue
             if generation != self.cloud_watch._generation:
+                continue
+            if not isinstance(presets, dict) or not isinstance(
+                presets.get("gcsPresetExperienceDetails"), list
+            ):
+                # Nothing was read, whatever the status said: ask again, as the seed does.
+                _LOGGER.debug("GCS preset re-read carried no preset list")
                 continue
             self.gcs_state.apply_preset_list(presets)
             _LOGGER.debug("GCS presets arrived on a re-read after %.1fs", delay)
