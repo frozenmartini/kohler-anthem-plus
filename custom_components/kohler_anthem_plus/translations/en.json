@@ -86,6 +86,10 @@
           "stranded": "Something is in the way at `{aside}`: either a folder left by an earlier, interrupted delete that holds files this integration did not write, or this delete stopped part-way and the folder could not be put back. Look at `{path}` and `{aside}` and remove by hand what you no longer need. Home Assistant's log says why."
         }
       }
+    },
+    "hub_not_following": {
+      "title": "Light group {group} isn't following {board}",
+      "description": "Group {group} on Kohler Anthem+ missed this board's last two changes. Another light is probably in group {group}; a board must be alone in its group. Remove it on the Anthem+ controller's own web page, with every listed light powered before you save. This card clears by itself."
     }
   },
   "entity": {

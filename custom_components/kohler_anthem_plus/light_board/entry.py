@@ -21,6 +21,9 @@ The entry's one option, "Mirrors these lights" (``OPT_MIRROR_LIGHTS``), is set i
 options flow (``flow.LightBoardOptionsFlow``), which reloads the entry itself on save:
 still no update listener. The ``mirror.Mirror`` built here reads it once.
 
+Beside the Mirror, ``following.HubFollowing`` watches whether the hub's light group follows
+the board's own changes, and raises a Repairs card for the board when it does not.
+
 Deleting the entry releases the claim (``POST /release``), best effort: the entry is
 removed even when the board is off, and holding the board's button for 10 s clears the
 claim later.
@@ -37,6 +40,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import DEFAULT_PORT, BoardApi, BoardApiError
 from .coordinator import BoardCoordinator
+from .following import HubFollowing
 from .mirror import Mirror
 from .releases import async_get_releases
 
@@ -94,6 +98,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.mirror = mirror
     await mirror.async_start()
     entry.async_on_unload(mirror.async_stop)
+    # The hub-following watch: it raises the Repairs card when the hub's group stops
+    # following the board, and clears it when the entry goes.
+    following = HubFollowing(hass, coordinator, entry)
+    coordinator.following = following
+    await following.async_start()
+    entry.async_on_unload(following.async_stop)
     entry.async_create_background_task(
         hass, coordinator.stream.run(), f"light board {entry.title} events"
     )

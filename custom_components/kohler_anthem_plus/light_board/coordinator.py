@@ -11,7 +11,9 @@ stream, so no entity sets its own state after a command.
 **A refused token** (``unauthorized``), or a board that is no longer claimed
 (``claim_required``), starts Home Assistant's reauth flow for the entry: "hold the
 board's button for 10 s, then Submit". No Repairs issue: the fix is a form, not a
-reconnect.
+reconnect. A refused token is still reauth, never an issue; the one Repairs issue a board
+has, "the hub isn't following this board", is a different thing and lives in
+``following.py``.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from .state import BoardState
 from .stream import BoardStream
 
 if TYPE_CHECKING:
+    from .following import HubFollowing
     from .mirror import Mirror
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +61,24 @@ _COMMAND_ERRORS = {
 }
 
 
+def one_controller(hass: HomeAssistant) -> tuple[str, Any, Any] | None:
+    """``(entry_id, account coordinator, controller)`` when exactly one Anthem Plus
+    controller is loaded across every Kohler account entry, else ``None``.
+
+    Reads ``hass.data[DOMAIN]``, which holds the accounts and nothing else, and never
+    writes to it. ``hub_device_id`` and the hub-following watch (``following.py``) both
+    use it, so they agree on which hub a board belongs to.
+    """
+    found: list[tuple[str, Any, Any]] = []
+    for entry_id, coordinator in hass.data.get(DOMAIN, {}).items():
+        controllers = getattr(coordinator, "controllers", None)
+        if isinstance(controllers, list):
+            found.extend((entry_id, coordinator, controller) for controller in controllers)
+    if len(found) != 1:
+        return None
+    return found[0]
+
+
 def hub_device_id(hass: HomeAssistant) -> str | None:
     """The Anthem Plus controller's device id, to show the board as connected via it.
 
@@ -65,14 +86,10 @@ def hub_device_id(hass: HomeAssistant) -> str | None:
     controller a board belongs to is a later step's question, and with one hub there is
     none. A board set up before its account has loaded gets no link until a reload.
     """
-    found: list[tuple[str, Any]] = []
-    for entry_id, coordinator in hass.data.get(DOMAIN, {}).items():
-        controllers = getattr(coordinator, "controllers", None)
-        if isinstance(controllers, list):
-            found.extend((entry_id, controller) for controller in controllers)
-    if len(found) != 1:
+    found = one_controller(hass)
+    if found is None:
         return None
-    entry_id, controller = found[0]
+    entry_id, _coordinator, controller = found
     lookup = getattr(dr, "async_get_device_id_by_identifier", None)
     if lookup is None:
         # A Core from before the per-entry device lookup: no link rather than the
@@ -111,6 +128,9 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         # Set by ``entry`` after this is built: the Mirror needs the coordinator, and it
         # hears every state and every loss from here.
         self.mirror: Mirror | None = None
+        # Set by ``entry`` too: the hub-following watch, read by diagnostics. It listens to
+        # this coordinator itself.
+        self.following: HubFollowing | None = None
 
     @callback
     def async_close(self) -> None:

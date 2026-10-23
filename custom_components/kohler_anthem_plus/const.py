@@ -280,6 +280,25 @@ ISSUE_NOT_SET_UP = "endless_shower_not_set_up"
 ISSUE_OLD_CAPTURE_FOLDER = "old_capture_folder"
 OLD_CAPTURE_DIR = "kohler_anthem_plus_raw"
 
+# Repairs card for a light board whose light group on the Kohler hub does not follow it: the
+# board changed its own light and the hub's LIGHT_STS for that group did not follow within the
+# window, twice in a row (light_board/following.py). Not fixable from HA; it clears by itself
+# at the next change the hub follows. Doubles as the `translation_key`.
+ISSUE_HUB_NOT_FOLLOWING = "hub_not_following"
+# How long the hub's LIGHT_STS has to show the board's change: 20 s for On, 7 s for Off (owner,
+# 2026-10-23). The hub holds a reported On for about 16-19 s (it has reached 44.6 s) and shows
+# an Off in 1-5 s (7.9 s at most). The reading must arrive inside the window; its blip stand
+# (below) may finish after it, so the window's timer ends FOLLOW_BLIP_SECONDS later.
+FOLLOW_WINDOW_ON_SECONDS = 20
+FOLLOW_WINDOW_OFF_SECONDS = 7
+# Twice in a row: a followed change resets the count, so a single slow hold never raises
+# the card; two consecutive misses is a group the board is not alone in.
+FOLLOW_MISSES_TO_RAISE = 2
+# How long a reading must stand before it counts, so the hub's stop-all blip is not taken for
+# a follow. Equal to blip_hold.BLIP_HOLD_SECONDS; repeated here because this module imports
+# nothing and blip_hold imports Home Assistant (a probe holds the two equal).
+FOLLOW_BLIP_SECONDS = 1.0
+
 ENDLESS_SHOWER_NOTHING_TO_RESTORE = (
     "Endless Shower could not restart the shower, because Home Assistant has no record of "
     "what was running."

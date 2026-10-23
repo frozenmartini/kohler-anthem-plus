@@ -258,6 +258,7 @@ def _board_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any
     coordinator = getattr(entry, "runtime_data", None)
     data = getattr(coordinator, "data", None)
     mirror = getattr(coordinator, "mirror", None)
+    following = getattr(coordinator, "following", None)
     # Not async_get_releases: a diagnostics download must not start a fetch.
     releases = hass.data.get(RELEASES_KEY)
     return {
@@ -266,6 +267,7 @@ def _board_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any
         "options": async_redact_data(dict(entry.options), board_entry.TO_REDACT),
         "state": data.raw if data is not None else None,
         "mirror": mirror.diagnostics() if mirror is not None else None,
+        "following": following.diagnostics() if following is not None else None,
         "releases": releases.diagnostics() if releases is not None else None,
     }
 

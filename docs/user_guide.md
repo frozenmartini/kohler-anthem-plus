@@ -725,6 +725,26 @@ has not reported the new version within 11 minutes, the card stops showing *inst
 warning in the log names the version the board does report: wait until the board is online again,
 check which version the card shows, and press **Install** again if it is still the old one.
 
+### Light boards: Kohler Anthem+ not following
+
+A **Repairs** card (Settings → System → Repairs) reading "Light group A isn't following" a board
+means the board changed its own light, and its light group on Kohler Anthem+ did not follow. The one
+cause known is another light added to the board's group on the Anthem+ controller's own web page:
+Kohler Anthem+ then ignores what the lights report, so the group stops following. A board must be
+the only light in its group.
+
+To fix it, open the controller's own web page, look at the group the card names, and remove any
+other light from it. **Power every listed light before you save**: a save while a listed light is
+unpowered can make the controller show an error. The card clears by itself the next time the group
+follows the board.
+
+Home Assistant waits 20 seconds for the group to follow an On and 7 seconds for an Off, and raises
+the card after two changes in a row that it did not follow. Kohler Anthem+ is now and then slower
+than that, so two slow changes in a row can show the card when nothing is wrong; it clears at the
+next change. Two limits: it notices at the board's next change of its own, not at
+the moment the other light is paired, and it does nothing while Home Assistant has no connection to
+the Kohler cloud.
+
 ## Requirements
 
 * Home Assistant **2024.4** or later

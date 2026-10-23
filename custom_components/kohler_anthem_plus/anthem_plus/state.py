@@ -845,6 +845,10 @@ class HubLightGroup:
     # True once any message or seed has carried this group. Distinguishes "the hub says
     # this group is off" from "nothing has been heard about this group yet".
     seen: bool = False
+    # Monotonic time (`time.monotonic()`) of the last time `is_on` moved; None until it has.
+    # Read only by a light board's hub-following watch (`light_board/following.py`); the
+    # group sensors do not read it.
+    changed_at: float | None = None
 
 
 def parse_light_attribute(
@@ -988,16 +992,22 @@ class HubState:
             )
 
     def _merge_light(self, name: str, fields: dict[str, Any]) -> bool:
-        """Apply parsed fields to a group, creating it on first sight. True if anything moved."""
+        """Apply parsed fields to a group, creating it on first sight. True if anything moved.
+
+        ``changed_at`` is stamped when ``is_on`` moved, and only then: a message repeating
+        the same on/off with a new brightness or colour leaves it."""
         group = self.lights.get(name)
         changed = group is None or not group.seen
         if group is None:
             group = self.lights[name] = HubLightGroup(name=name)
+        moved = "is_on" in fields and fields["is_on"] != group.is_on  # CHANGED_AT:moved
         group.seen = True
         for key, value in fields.items():
             if getattr(group, key) != value:
                 setattr(group, key, value)
                 changed = True
+        if moved:
+            group.changed_at = time.monotonic()  # CHANGED_AT:set
         return changed
 
     def apply_envelope(self, envelope: Envelope) -> bool:

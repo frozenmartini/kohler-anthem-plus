@@ -266,6 +266,14 @@ def _describe_word(word: str) -> str:
     )
 
 
+def has_preset_list(presets: Any) -> bool:
+    """Whether a GCS preset read carried the preset list. A reply without one read nothing,
+    whatever its status said: the seed, its re-read and the reconcile all treat it so."""
+    return isinstance(presets, dict) and isinstance(
+        presets.get("gcsPresetExperienceDetails"), list
+    )
+
+
 def credential_is_dead(err: Exception) -> bool:
     """True when `err` means the stored credential was rejected, not that Kohler was down.
 
@@ -950,6 +958,11 @@ class Valve:
             presets = await self.client.async_get_gcs_presets(
                 self.gcs_device.device_id
             )
+            # A reply with no preset list read nothing, and `apply_preset_list` says only
+            # "unchanged" for it — the reconcile calls the same reply incomplete. Count it as
+            # the failure it is, or the switch stays "not ready" with no WARNING and no retry.
+            if not has_preset_list(presets):
+                raise KohlerError("Kohler's reply carried no preset list")
             self.gcs_state.apply_preset_list(presets)
         except KohlerError as err:
             _LOGGER.warning(
@@ -1147,6 +1160,10 @@ class Valve:
                 _LOGGER.debug("GCS preset re-read failed: %s", err)
                 continue
             if generation != self.cloud_watch._generation:
+                continue
+            if not has_preset_list(presets):
+                # Nothing was read, whatever the status said: ask again, as the seed does.
+                _LOGGER.debug("GCS preset re-read carried no preset list")
                 continue
             self.gcs_state.apply_preset_list(presets)
             _LOGGER.debug("GCS presets arrived on a re-read after %.1fs", delay)
@@ -2842,7 +2859,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if isinstance(device, Valve):
             presets = await self.client.async_get_gcs_presets(device.device_id)
             settings = await self.client.async_get_gcs_settings(device.device_id)
-            if not isinstance(presets, dict) or not isinstance(presets.get("gcsPresetExperienceDetails"), list):
+            if not has_preset_list(presets):
                 watch.journal("reconcile_incomplete", reason="missing preset list")
                 return
         else:

@@ -9,9 +9,14 @@ No Home Assistant imports, so it is tested offline.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 ROLES = ("none", "mirror", "shortcut")
+
+# ``zigbee.group`` (the board protocol §5): the hub's group id as hex, ``"0x000A"``.
+_HEX_GROUP = re.compile(r"(?:0[xX])?[0-9A-Fa-f]{1,4}")
+_GROUP_LETTERS = {0x000A: "A", 0x000B: "B", 0x000C: "C"}
 
 
 def apply_change(state: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
@@ -145,6 +150,17 @@ class BoardState:
     def group(self) -> str | None:
         """The controller's light group the board sits in (``"0x000A"``), or ``None``."""
         return _str(self.zigbee.get("group"))
+
+    @property
+    def zigbee_group(self) -> str | None:
+        """The group's letter, ``"A"``, ``"B"`` or ``"C"``, read from :attr:`group`
+        (``0x000A`` is A; hex, with or without the ``0x``, in either case). Any other value,
+        or none, is ``None``: the hub-following watch (``following.py``) then watches
+        nothing."""
+        raw = self.group
+        if raw is None or not _HEX_GROUP.fullmatch(raw):
+            return None
+        return _GROUP_LETTERS.get(int(raw, 16))
 
     # -- hub: what the hub has asked for (the Mirror reacts to ``seq``) ---------- #
     @property
