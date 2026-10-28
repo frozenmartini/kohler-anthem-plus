@@ -148,6 +148,10 @@ zero may mean "disabled", not "unsupported".
 > every valve word across two full rounds of flow requests (idle, 25–160 byte setpoints, both
 > zones). So they are not populated with flow control on either — at least on this hardware.
 > See [`../architecture.md`](../architecture.md#hub-flow-control-on-313--the-4-error-is-fixed-after-a-recalibration).
+>
+> This is not because the valve cannot measure flow. It has a flow sensor, since calibration
+> measures each outlet's gpm. Its measured water reaches only the cloud's usage totals; see
+> [`totalFlow` and `totalVolume`](#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26).
 
 <details>
 <summary>How this was resolved, and what was ruled out first</summary>
@@ -477,6 +481,53 @@ does not gate the API. The Konnect app POSTs a fresh `solowritesystem` on every
 temperature, flow, or outlet adjustment — it never forces a fixed flow, including on
 preset start.
 
+### `totalFlow` and `totalVolume` are not water usage — settled 2026-10-26
+
+Every `GCS_SOLO_STS` also carries two top-level attributes, `totalFlow` and `totalVolume`,
+beside the valve words. The names suggest a lifetime meter, and other Kohler integrations
+expose `totalFlow` as lifetime gallons. **Neither is a usage figure.** Checked across the
+integration's full MQTT log corpus, 2026-08-13 → 10-26:
+
+* **They do not grow with use.** The water-off message that closes a shower carries the same
+  pair whether the shower ran two minutes or eighty, for example `totalFlow 477` /
+  `totalVolume 536929728`. Values jump back and forth between unrelated numbers inside a
+  single shower.
+* **Most `totalVolume` values are memory addresses or text, not counts.** In hex they decode
+  as follows:
+
+  | Value | Hex | Reads as |
+  |---|---|---|
+  | `536929728` | `0x2000E5C0` | an address in Cortex-M SRAM (`0x2000xxxx`) |
+  | `536930912` | `0x2000EA60` | same region |
+  | `857881122` | `0x33223A22` | ASCII `3":"`, a fragment of JSON text |
+  | `874658338` | `0x34223A22` | ASCII `4":"` |
+  | `1713519138` | `0x66223A22` | ASCII `f":"` |
+
+  `totalFlow` shows the same thing, as small values that are two ASCII bytes (`24931` =
+  `0x6163`, `ac`). The firmware is publishing whatever its buffer held.
+* **When `totalFlow` is `1`, `totalVolume` is usually the valve's uptime in milliseconds.**
+  It is a whole number of seconds × 1000, and over gaps of hours to days it rises at
+  998–1003 per second. Message time minus `totalVolume` ÷ 1000 points to the moment of the last
+  boot. That lands on a logged `DEVICE_REBOOT_STS` for all eight boots since 2026-08-13: within
+  14 s for seven, and 66 s for the eighth. Some single rows land up to 5 min later, so the value
+  is sometimes stale rather than current. Some rows on 2026-08-28 break the pattern: small
+  values (33536, 48384, 48896 …) that step by 512. Either way, it is a clock, not water.
+* **The REST copy is the same junk ÷ 4.** `gcsadvancestate` and `gcs-state` report `totalFlow`
+  as the MQTT value divided by 4: MQTT `477` appears as REST `119.25`, beside the identical
+  `totalVolume` `536929728`.
+* **The Konnect app never displays either one.** Its MQTT model copies both into
+  `AnthemValveStateModel`, which has setters for them and no getter, so nothing reads them
+  back.
+
+**Where real usage lives.** The valve does meter its water: calibration could not measure
+each outlet's gpm without a flow sensor in the valve. But that measurement never reaches the
+MQTT stream (`atFlow` and the measured-flow byte stay zero; see
+[above](#atflow-0x08--flat-zero-but-probably-because-flow-control-is-off)). It reaches the
+cloud's [`gcs-usage`](api.md#gcs-usage--per-period-water-usage-the-series-behind-the-apps-chart)
+series, which is what the app's usage screen and the touchscreen's after-shower totals show.
+*Inference:* the valve reports it over a device-to-cloud channel that a mobile-device MQTT
+session does not receive.
+
 ## Byte 3 — outlet mask + state flags
 
 Full layout, from `p315jj/h.java` (`i(skipWarmUp + state + "000" + out3 + out2 + out1)`):
@@ -541,7 +592,9 @@ Valve 2's outlets are Home Assistant outlets 4–6 on a 6-outlet model; see
 > Read it on an idle valve and it is **not** the commanded flow. Across the corpus, 296 words
 > with no outlet open carry a flow other than 100%, in recurring pairs — `01844700`/`11849B00`
 > (35.5% / 77.5%) and `01844500`/`1184A500` (34.5% / 82.5%) — and `totalFlow` collapses to `2`
-> in the same message before returning to its previous value seconds later.
+> in the same message before returning to its previous value seconds later. (`totalFlow` is
+> not a flow reading at all; see
+> [above](#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26).)
 >
 > ```text
 > 19:18:06  017fc800 / 117fc800   totalFlow=1656   water off
