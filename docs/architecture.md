@@ -676,7 +676,7 @@ See [connectivity behavior](user_guide.md#when-a-device-drops-off-the-cloud).
 | Call | Taken from it |
 |---|---|
 | `GET /customer-device/{tenant}` | Device list (nested under `customerHome[].devices[]` — singular key), `temperatureUnit`, `waterUnits`. The unit is load-bearing: **HUB favourite temperatures are written in it** |
-| `GET /gcs-state/{id}` | Both valve words — temperature, flow, outlet mask, pause flag; `warmUpState.warmUp` → mode and `warmUpState.state` → in-progress; `totalVolume`; `presetOrExperienceId`. **Also `connectionState`** — a sibling of `state`, not inside it, so `apply_rest_state` does not see it; `cloud_watch.py` takes it off every one of these reads |
+| `GET /gcs-state/{id}` | Both valve words — temperature, flow, outlet mask, pause flag; `warmUpState.warmUp` → mode and `warmUpState.state` → in-progress; `totalVolume` (not usage — see `gcs/valve_hex.md`); `presetOrExperienceId`. **Also `connectionState`** — a sibling of `state`, not inside it, so `apply_rest_state` does not see it; `cloud_watch.py` takes it off every one of these reads |
 | `GET /gcs-state/gcsadvancestate/{id}` | Per-outlet `minimumFlowrate` / `maximumFlowrate` / `maximumRuntime` → `OutletLimits`. This is what arms Endless Shower |
 | `GET /gcs-preset/{id}` | Preset id, title, `isExperience`. Kept as each preset's valve words (the 3-byte `hexString` per valve); the Shower switch reads preset 1's |
 | `GET /hub-state/{id}` | Per-zone status/outlets/temperature/flowRate, `musicStateModel.status`, `hubSteamState.status`, `light[].status`, top-level `showerWarmUp` |

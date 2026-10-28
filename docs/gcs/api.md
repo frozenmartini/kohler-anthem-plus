@@ -143,7 +143,9 @@ matching what every reopening restored to, byte for byte).
 
 **No live countdown or time-remaining field exists anywhere on the wire.** Checked directly by
 dumping the complete attribute set of every `GCS_SOLO_STS` in this window — only
-`presetOrExperienceId`, `configChangeIndent`, `totalFlow`/`totalVolume`, and the two valve words.
+`presetOrExperienceId`, `configChangeIndent`, `totalFlow`/`totalVolume` (not usage; see
+[`valve_hex.md`](valve_hex.md#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26)),
+and the two valve words.
 `GCS_PRESET_STS`'s `time` field is the preset's *static configured* duration, sent once as
 config, never as a running countdown. Whatever a touchscreen displays as a countdown is computed
 and held locally on the panel — it is not transmitted.
@@ -295,7 +297,7 @@ Probed live 2026-08-12 against a HUB-attached GCS. Base `/devices/api/v1/device-
 | **Live valve state** | `gcs-state/{deviceId}` | ✅ the useful one — see below |
 | **Presets / experiences** | `gcs-preset/{deviceId}` | ✅ `gcsPresetExperienceDetails[]` |
 | Device configuration | `gcs-configuration/{deviceId}` | ⚠️ exists, mostly **null** here — see below |
-| Water usage history | `gcs-usage/{deviceId}?FromDate=&ToDate=&Interval=` | ✅ contract recovered 2026-09-10/11 by kedube — see below |
+| Water usage history | `gcs-usage/{deviceId}?FromDate=&ToDate=&Interval=` | ✅ contract recovered 2026-09-10/11 by kedube; confirmed on this install 2026-10-27 — see below |
 
 Returning **404**, so they do not exist under these names: `gcs-outlet-config`,
 `gcs-outletconfig`, `gcs-outlet-configuration`, `gcs-valve-config`,
@@ -320,6 +322,11 @@ Returning **404**, so they do not exist under these names: `gcs-outlet-config`,
 The per-valve fields mirror the MQTT status word exactly — `atFlow`, `atTemp`, `errorFlag`,
 `errorCode`, `pauseFlag`, per-outlet booleans, and both setpoints. This is what seeds entity
 state at startup, since MQTT says nothing until the shower next changes.
+
+`totalVolume` and `totalFlow` are not water usage. Here `totalFlow` is the MQTT value ÷ 4, and
+both are leaked memory or an uptime counter; see
+[`valve_hex.md`](valve_hex.md#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26).
+Real usage is [`gcs-usage`](#gcs-usage--per-period-water-usage-the-series-behind-the-apps-chart).
 
 **`gcs-state` carries `connectionState` but no `lastConnected`:** no capture of it has ever
 shown one. The valve's `lastConnected` is in **`gcsadvancestate`**, a top-level sibling of
@@ -349,8 +356,9 @@ reads it. Nothing needs to change; the open question is closed.
 **Finding by Katherine Dubé (kedube), 2026-09-10/11, submitted in PR #7.** The PR was not
 merged — this integration deliberately does not implement water usage (a chart, not a control)
 — but the protocol finding is hers and is recorded here so nobody has to recover it again. The
-live results below are from her two K-28210 valves, GCS-only, no controller; nothing here has
-been re-verified on the reference (HUB-attached) install.
+interval table below comes from her two K-28210 valves, GCS-only, with no controller. The call
+was **confirmed on the reference (HUB-attached) install on 2026-10-27**, using the valve's own
+device id. See [Confirmed on a HUB-attached install](#confirmed-on-a-hub-attached-install-2026-10-27).
 
 **The query parameters are PascalCase**, which is why the endpoint sat unsolved: every other
 endpoint in this API is camelCase, and a probe of fifteen camelCase and lowercase candidates
@@ -362,8 +370,10 @@ GET /devices/api/{version}/device-management/gcs-usage/{deviceId}
     ?FromDate=<date>&ToDate=<date>&Interval=<MONTH|DAY>
 ```
 
-Three `@Query` parameters, no headers, no body. `hub-usage` and `numi-usage` declare the same
-three (untested). `Interval` is uppercase.
+Three `@Query` parameters, no headers beyond the usual bearer token and subscription key, and
+no body. `hub-usage` and `numi-usage` declare the same three (untested). `Interval` is not
+case-sensitive: her probes sent `DAY`/`MONTH`, the app sends `Day`/`Month`, and both return
+200.
 
 | `Interval` | Result on her account |
 |---|---|
@@ -399,8 +409,133 @@ Units, from the app's bytecode and her live data:
 **Cross-check that makes the two series trustworthy:** her `DAY` buckets for 2026-09 summed
 to exactly the 465 L the `MONTH` series reported for that month — same unit, same window.
 
-The app never relates any of this to `totalFlow` / `totalVolume`: both are declared as strings
-on its state models with no getters and no call sites.
+The app never relates any of this to `totalFlow` / `totalVolume`. Its MQTT model
+(`MqttAnthemSoloStatus`) has getters for both, but they are used only to copy the values into
+`AnthemValveStateModel`, which has setters and no getter, so the app never reads them back.
+Neither is usage; see
+[`valve_hex.md`](valve_hex.md#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26).
+
+#### What the app's usage screen calls
+
+From the Konnect 3.0.1 decompile. The usage screen's view model picks the endpoint by the
+device's SKU:
+
+| SKU | Endpoint (`ApiConstant`) |
+|---|---|
+| `GCS` | `gcs-usage` (`GCS_WATER_USAGE_API`) |
+| `HUB` | `hub-usage` (`ANTHEM_HUB_GET_WATER_USAGE_API`) |
+| `DTV` | its own DTV call |
+
+The app sends only two intervals:
+
+| Tab | `Interval` | Range |
+|---|---|---|
+| Week | `Day` | the current week |
+| Month | `Day` | the current month |
+| Year | `Month` | the current year |
+
+Shower time on that screen is `onDuration` ÷ 60, in minutes. Volume is `volume` in litres,
+converted to gallons only for a `Standard` account. **Nothing on the usage screen comes from
+MQTT.**
+
+#### Confirmed on a HUB-attached install, 2026-10-27
+
+One `Interval=Day` call for 2026-10-20 → 10-26 against the valve's device id, on the reference
+install (K-28212 valve plus an Anthem Plus controller):
+
+```json
+{ "deviceId": "…", "interval": "Day",
+  "gcsUsageDataDetailsList": [
+    { "intervalKey": "2026-10-26", "timestamp": 1792972800, "volume": 521,
+      "averageBlendTemperature": 77, "onDuration": 4881, "numberOfTimesValveSwitchedOn": 1 },
+    … ] }
+```
+
+* **The buckets are UTC days.** Each `timestamp` is 00:00 UTC on its `intervalKey`. For a
+  user in PDT, a shower after 17:00 local counts toward the next date.
+* **It is what the owner sees.** The owner read 81 min and 137.63 gal for 10-26, and 63 min
+  and 100.65 gal for 10-25. The series gave 4881 s and 521 L (81.4 min, 137.63 gal), and
+  3802 s and 381 L (63.4 min, 100.65 gal). The 63 minutes is wrong, though: that day's only
+  shower ran 28 minutes. See
+  [On-time: the valve over-counts some showers](#on-time-the-valve-over-counts-some-showers).
+* **`volume` is measured, not calculated.** This valve has never been calibrated and has flow
+  control off, so it has no calibrated figures to multiply by. The average rate while
+  running also varies from day to day with the outlets used, 1.69 to 3.59 gpm over the week,
+  using `hub-usage`'s on-time. A fixed rate cannot produce that. The valve has a flow sensor; calibration could not measure each
+  outlet's gpm without one.
+* `averageBlendTemperature` read 74.5–78 here, against setpoints near 102 °F, and is still
+  unexplained.
+
+#### MQTT cannot replace it
+
+The valve words do carry enough to *estimate* flow: the flow byte and the outlet mask per
+zone, plus the pause bit and the message times. The estimate needs one input that is not in
+MQTT, the controller's per-outlet calibrated gpm (see
+[`architecture.md`](../architecture.md#hub-flow-control-on-313--the-4-error-is-fixed-after-a-recalibration)).
+The rule is gpm = min(flow byte ÷ 15.1, Σ the open outlets' calibrated gpm), integrated over
+each state's duration.
+
+Tried against the series above:
+
+| UTC day | 10-20 | 10-21 | 10-22 | 10-23 | 10-24 | 10-25 | 10-26 |
+|---|---|---|---|---|---|---|---|
+| `gcs-usage` | 819 L | 689 L | 469 L | 1201 L | 331 L | 381 L | 521 L |
+| MQTT estimate | 830 L | 670 L | 454 L | 1250 L | 288 L | 343 L | 518 L |
+| Error | +1.3 % | −2.7 % | −3.2 % | +4.1 % | −13.1 % | −10.0 % | −0.6 % |
+
+It is close on most days but 10–13 % out on two of them. It is also impossible on an install
+with no controller, or with an uncalibrated one. **Use `gcs-usage`; do not use the estimate.**
+
+#### `hub-usage` — the same litres, keyed by the controller
+
+The same call against the controller's device id (`Interval=Day`, 2026-10-20 → 10-26)
+returns 200 with a differently shaped body:
+
+```json
+{ "deviceId": "…", "interval": "Day",
+  "anthemHubUsageDataDetailsList": [
+    { "intervalKey": "2026-10-26", "volume": 521, "averageBlendTemperature": 75,
+      "onDuration": 4883, "maximumHotInletTemperature": 99, "minimumHotInletTemperature": 79 },
+    … ],
+  "maxVolume": 1201, "minVolume": 331, "avgVolume": 630.14, … }
+```
+
+* **`volume` is identical to `gcs-usage` on every day, to the litre.** The controller has no
+  flow measurement of its own, so this is the valve's figure relayed.
+* **There is no `timestamp` and no `numberOfTimesValveSwitchedOn`.** It adds
+  `maximumHotInletTemperature` and `minimumHotInletTemperature`.
+* `averageBlendTemperature` (75) and the two inlet temperatures (99 and 79) were the same on
+  all seven days, which looks like defaults, not readings. Their units are unknown.
+* **Its `onDuration` is the shower's wall-clock time.** It matches the span of open outlets in
+  the MQTT log to within seconds on every day, counting short closed gaps inside a shower.
+
+#### On-time: the valve over-counts some showers
+
+| UTC day | 10-20 | 10-21 | 10-22 | 10-23 | 10-24 | 10-25 | 10-26 |
+|---|---|---|---|---|---|---|---|
+| `hub-usage` `onDuration` | 6573 s | 4956 s | 4319 s | 9351 s | 1460 s | 1680 s | 4883 s |
+| `gcs-usage` `onDuration` | 7560 s | 8813 s | 4317 s | 11112 s | 1460 s | 3802 s | 4881 s |
+| Valve − controller | +987 s | +3857 s | −2 s | +1761 s | 0 s | +2122 s | −2 s |
+| A shower started at the valve? | yes | yes | no | yes | no | yes | no |
+
+10-25 shows it most plainly. Its only shower ran 20:32:50–21:00:50 UTC, 1680 s, which matches
+`hub-usage` exactly. Warm-up took 39 s of that and a closed gap 88 s. The valve counted 3802 s.
+
+**The over-count happens on exactly the four days with a shower started at the valve.** Each
+of those was started by this integration's `custom_shower` action, which writes the valve word
+directly (`solowritesystem`), and the owner stopped each one on the Anthem Plus touchscreen.
+Showers started through the controller (`valvecontrol`, the integration's Shower switch,
+including the controller-started showers on those same four days) count correctly.
+
+*Inference, not confirmed:* a session the valve opened, but the controller closed, leaves the
+valve's own timer running after the water stops. Where the timer stops is unknown. It does not
+fit a fixed amount, the outlets' 3600 s `maximumRunTime`, a multiple of the shower's length, or
+any event in the logs. The test is to start a shower at the valve, stop it on the GCS
+touchscreen, and compare the two endpoints for that day.
+
+**For a consumer:** take litres from either endpoint. Take shower time from `hub-usage` on an
+install with a controller. Without a controller, the valve both starts and stops every session,
+so its own `onDuration` is the only figure, and it is presumably unaffected (untested).
 
 ### Outlet topology: read it from the controller
 

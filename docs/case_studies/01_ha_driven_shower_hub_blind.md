@@ -99,9 +99,12 @@ All five are `sku: GCS`, `sysid: GCS-INJK966T6G`, `type: STS`, `code: GCS_SOLO_S
 `presetOrExperienceId: 0`, `configChangeIndent: 4`, `secondaryValve2..7: 0000000000000000`)
 is constant across all five.
 
-> `totalFlow` and `totalVolume` are **not decoded** and behave inconsistently — both
-> water-off messages carry `totalFlow 477` / `totalVolume 536929728`, but the two opens
-> differ from each other by 2×. Recorded verbatim, not interpreted.
+> `totalFlow` and `totalVolume` are **not water usage**. Both water-off messages carry the
+> same `totalFlow 477` / `totalVolume 536929728`, and the open messages carry text and memory
+> addresses: `874658338` is ASCII `4":"`, `536929728` is the SRAM address `0x2000E5C0`.
+> Settled 2026-10-26; see
+> [`valve_hex.md`](../gcs/valve_hex.md#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26).
+> Recorded verbatim.
 
 ### Word by word
 
