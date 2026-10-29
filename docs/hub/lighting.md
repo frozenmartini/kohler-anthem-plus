@@ -271,9 +271,9 @@ so no bulb acknowledges them. `LIGHT_STS` is published 0.1–0.3 s before each Z
 
 | Touchscreen | ZCL command | Values |
 |---|---|---|
-| On | Level `0x04` MoveToLevelWithOnOff — not OnOff On | level 254, transition 1.5 s |
+| On | Level `0x04` MoveToLevelWithOnOff — not OnOff On | level 254, transition = the group's dimming speed (below) |
 | Off | OnOff `0x00` Off | — |
-| Brightness | Level `0x04` MoveToLevelWithOnOff | 254, 210, 180, 150, 120, 90, 60, 30, 15, 2; transition 1.5 s ("Medium" dimming speed) |
+| Brightness | Level `0x04` MoveToLevelWithOnOff | 254, 210, 180, 150, 120, 90, 60, 30, 15, 2; transition = the group's dimming speed (below) |
 | Warm White | Color `0x0A` MoveToColorTemperature | 380 mireds (2632 K) |
 | Natural White (`"Neutral White"` in `LIGHT_STS`) | Color `0x0A` | 250 mireds (4000 K) |
 | Cool White | Color `0x0A` | 145 mireds (6897 K) — below the E11-N1EA's 154-mired limit |
@@ -290,6 +290,26 @@ Colour and white commands use a 0.1 s transition and carry no brightness. Hue is
 0–360°. Each colour's adjustment bar moves the hue toward the next colour up the list at full
 saturation — values seen: Pink 236/229/222, Purple 215/205, Blue 183/174, Light Blue 158/148/143,
 Green 105/100/90, Yellow 52, Orange 16, Red 4.
+
+**Dimming speed** (2026-10-28). The hub's web UI sets a dimming speed for each group: Slow, Medium or
+Fast (`dimmingspeed` in `update_lighting_settings`, see [the local API](local_api.md)). It is the
+transition time the hub puts in its MoveToLevelWithOnOff commands:
+
+| Dimming speed | Transition |
+|---|---|
+| Fast | `0x0005` (0.5 s) |
+| Medium | `0x000F` (1.5 s) |
+| Slow | `0x001E` (3.0 s) |
+
+It only shows when the brightness changes. The On carries it too, but the light comes back at the
+level it already holds, so on and off look instant; Off is a plain OnOff Off with no transition.
+Colour and white changes are instant whatever the setting (0.1 s, `0x0001`). A brightness changed
+while the group is off is held until the On, so that On does fade from the old level to the new one.
+
+**The touchscreen waits before it sends.** An On or a setting change reaches the Zigbee network about
+2 s after the tap, and a run of taps is sent as one command about 2 s after the last of them. An Off
+is quicker: about 1 s. Once the command is sent, bulbs react at once. This is the touchscreen's own behaviour, observed by eye; the
+network only shows when the command goes out, not when the screen was tapped.
 
 The brightness percentages in `LIGHT_STS` are not linear in the Zigbee level. Seen: 100 % → 254,
 60 % → 120, 50 % → 90, 40 % → 60, 30 % → 30, 20 % → 15, 10 % → 2. The touchscreen's ten brightness
