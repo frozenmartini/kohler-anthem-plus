@@ -1,4 +1,4 @@
-"""Zigbee Anthema boards: a light board found on the network, claimed, and followed.
+"""Zigbee Anthema boards: found on the network, claimed, and followed.
 
 A board is an M5Stack NanoC6 that joins the Anthem Plus hub's Zigbee network as a fake
 bulb. Each board is its own config entry in this domain, found by zeroconf

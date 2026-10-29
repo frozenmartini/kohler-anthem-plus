@@ -168,7 +168,7 @@ async def _async_offer_old_capture_cleanup(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Kohler Anthem Plus from a config entry."""
-    # A light board is its own entry and shares nothing below: no coordinator, no
+    # A Zigbee board is its own entry and shares nothing below: no coordinator, no
     # services, no update listener, no place in hass.data[DOMAIN], which means "the
     # accounts".
     if board_entry.is_board_entry(entry):

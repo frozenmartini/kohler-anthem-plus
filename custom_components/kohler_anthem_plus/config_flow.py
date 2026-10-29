@@ -100,7 +100,7 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     """Handle the Kohler Anthem Plus config flow.
 
     Two kinds of entry share it: a Kohler account (``user``, signed in by hand) and a
-    light board (``zeroconf``, found on the network; ``light_board.flow``).
+    Zigbee board (``zeroconf``, found on the network; ``light_board.flow``).
     """
 
     VERSION = 1
@@ -111,7 +111,7 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     # latent bug besides: saving it replaced the entry's options wholesale with its single
     # key, which would have wiped the stored warmup keys the moment anyone used Configure.
     # The entities that persist to `entry.options` still do; only the dialog is gone.
-    # A light board's entry has one (Mirrors these lights: one key, nothing to wipe); the
+    # A Zigbee board's entry has one (Lights to control: one key, nothing to wipe); the
     # account entry still has none.
 
     @classmethod
@@ -307,7 +307,7 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     ) -> ConfigFlowResult:
         """The stored refresh token expired or was revoked; ask for the password again.
 
-        A light board's entry has its own reauth: its token was refused, and the fix is
+        A Zigbee board's entry has its own reauth: its token was refused, and the fix is
         a press of the board's button, not a password."""
         # Read from entry_data, not _get_reauth_entry(): that arrived in Core 2024.11, and
         # the account's reauth must keep working on the older Cores it supports.

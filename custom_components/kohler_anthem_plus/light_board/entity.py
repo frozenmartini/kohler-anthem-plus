@@ -1,4 +1,4 @@
-"""The base for a light board's entities: one device per board, owned by its entry.
+"""The base for a Zigbee board's entities: one device per board, owned by its entry.
 
 The board is its own device, never merged with a Kohler one: it is a Zigbee Anthema board
 (an M5Stack NanoC6), not Kohler's product, and it fails on its own schedule. Since Home

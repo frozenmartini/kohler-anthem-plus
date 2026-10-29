@@ -87,7 +87,7 @@ class BoardStream:
                     # A fresh stream starts with the full state, which is all a missed
                     # event needs.
                     self.gaps += 1
-                    _LOGGER.debug("Light board %s: missed an event, reopening", self._name)
+                    _LOGGER.debug("Zigbee board %s: missed an event, reopening", self._name)
                     await self._sleep(BACKOFF_FIRST_SECONDS)
                     continue
                 lost = BoardApiError("stream_ended")
@@ -101,7 +101,7 @@ class BoardStream:
                     failures, warned = 0, None
             if lost.code != warned:
                 _LOGGER.warning(
-                    "Light board %s: no event stream (%s). Retrying", self._name, lost.code
+                    "Zigbee board %s: no event stream (%s). Retrying", self._name, lost.code
                 )
                 warned = lost.code
             failed = await self._poll()
@@ -141,7 +141,7 @@ class BoardStream:
         try:
             callback(value)
         except Exception:  # noqa: BLE001
-            _LOGGER.exception("Light board %s: handling its state failed", self._name)
+            _LOGGER.exception("Zigbee board %s: handling its state failed", self._name)
 
     async def _follow(self) -> bool:
         """Follow one stream. True when it was left for a gap, False when the board
@@ -161,7 +161,7 @@ class BoardStream:
                     if not self.connected:
                         self.connected = True
                         self._connected_at = time.monotonic()
-                        _LOGGER.info("Light board %s: following its live state", self._name)
+                        _LOGGER.info("Zigbee board %s: following its live state", self._name)
                     self._notify(self._on_state, self.state)
                 elif event.kind == "change":
                     if (

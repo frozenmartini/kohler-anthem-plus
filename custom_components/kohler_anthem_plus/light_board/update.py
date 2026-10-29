@@ -1,4 +1,4 @@
-"""A light board's Firmware update entity: the latest Zigbee Anthema release, installed.
+"""A Zigbee board's Firmware update entity: the latest Zigbee Anthema release, installed.
 
 The release comes from one coordinator shared by every board (``releases.py``), the
 board's version from its stream (``board.fw``). **The install:** Home Assistant downloads
@@ -54,7 +54,7 @@ _IMAGE_SECONDS = 120
 
 _SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
-# The words a refusal of ``POST /update`` is shown in, after "Light board <name> ". The
+# The words a refusal of ``POST /update`` is shown in, after "Zigbee board <name> ". The
 # board's own message is free text and never shown (``coordinator._COMMAND_ERRORS``).
 _UPDATE_ERRORS = {
     "busy": "is already installing an update. Try again when it is done",
@@ -192,7 +192,7 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
     ) -> None:
         """Download, check, push; then return, and let the board's report (or the wait)
         end the install. ``backup`` is ignored: the board keeps its previous image."""
-        fail = f"Light board {self.coordinator.board_name} cannot install:"
+        fail = f"Zigbee board {self.coordinator.board_name} cannot install:"
         release = self._releases.data
         if self._installing:
             raise HomeAssistantError(f"{fail} an install is already running")
@@ -217,7 +217,7 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
             raise
         if answer is None:
             _LOGGER.debug(
-                "Light board %s: the answer to the push was lost; waiting for %s",
+                "Zigbee board %s: the answer to the push was lost; waiting for %s",
                 self.coordinator.board_name,
                 release.version,
             )
@@ -227,7 +227,7 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
     async def _download_checked(self, release: Release) -> tuple[bytes, str]:
         """The image and its digest from ``SHA256SUMS``, or an error. Nothing is sent to
         the board unless the image matches."""
-        fail = f"Light board {self.coordinator.board_name} cannot install:"
+        fail = f"Zigbee board {self.coordinator.board_name} cannot install:"
         image_name = f"zigbee-anthema-{release.version}.bin"
         sums = await self._download(release.sums_url, "the checksums", _SUMS_SECONDS)
         expected = _expected_digest(sums.decode("utf-8", "replace"), image_name)
@@ -241,7 +241,7 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
         return image, expected
 
     async def _download(self, url: str, what: str, seconds: int) -> bytes:
-        fail = f"Light board {self.coordinator.board_name} could not download {what}"
+        fail = f"Zigbee board {self.coordinator.board_name} could not download {what}"
         session = async_get_clientsession(self.hass)
         timeout = aiohttp.ClientTimeout(total=seconds)
         try:
@@ -278,13 +278,13 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
         board = self.board
         name = self.coordinator.board_name
         if board.fw == self._target:
-            _LOGGER.info("Light board %s is on %s", name, self._target)
+            _LOGGER.info("Zigbee board %s is on %s", name, self._target)
         elif self._push_seen and board.update_state == "idle" and board.update_error:
             # A refusal whose answer was lost: the board says why on its stream.
             words = _UPDATE_ERRORS.get(
                 board.update_error, f"refused the update ({board.update_error})"
             )
-            _LOGGER.warning("Light board %s %s", name, words)
+            _LOGGER.warning("Zigbee board %s %s", name, words)
         else:
             return
         self._cancel_timer()
@@ -295,7 +295,7 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
     def _wait_timed_out(self, _now: datetime) -> None:
         self._cancel_wait = None
         _LOGGER.warning(
-            "Light board %s did not report %s within %d minutes; it reports %s",
+            "Zigbee board %s did not report %s within %d minutes; it reports %s",
             self.coordinator.board_name,
             self._target,
             round(INSTALL_WAIT_SECONDS / 60),

@@ -1,4 +1,4 @@
-"""A light board's Zigbee link: whether it has joined the hub's network."""
+"""A Zigbee board's Zigbee link: whether it has joined the hub's network."""
 
 from __future__ import annotations
 

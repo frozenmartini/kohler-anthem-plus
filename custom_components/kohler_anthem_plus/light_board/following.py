@@ -185,7 +185,7 @@ class HubFollowing:
         if cause is not None:
             if cause != self._logged_cause:
                 self._logged_cause = cause
-                _LOGGER.debug("light board %s: not watching (%s)", self._name, cause)
+                _LOGGER.debug("Zigbee board %s: not watching (%s)", self._name, cause)
             return
         self._start(bool(on), state.light_by)
 
@@ -207,7 +207,7 @@ class HubFollowing:
         self._started_at = time.monotonic()
         self._logged_cause = None
         _LOGGER.debug(
-            "light board %s: %s by %s; watching group %s",
+            "Zigbee board %s: %s by %s; watching group %s",
             self._name,
             "On" if wanted_on else "Off",
             by,
@@ -346,7 +346,7 @@ class HubFollowing:
         if not self._satisfied(group):
             return
         _LOGGER.debug(
-            "light board %s: group %s followed after %.1f s",
+            "Zigbee board %s: group %s followed after %.1f s",
             self._name,
             self._group,
             self._moved_at(group) - self._started_at,
@@ -371,7 +371,7 @@ class HubFollowing:
     def _missed(self) -> None:
         self._misses += 1
         _LOGGER.debug(
-            "light board %s: group %s did not follow within %g s (miss %d of %d)",
+            "Zigbee board %s: group %s did not follow within %g s (miss %d of %d)",
             self._name,
             self._group,
             self._window_seconds(),
@@ -395,7 +395,7 @@ class HubFollowing:
     def _close_unjudged(self, cause: str) -> None:
         if self._started_at is None:
             return
-        _LOGGER.debug("light board %s: watch closed, not judged (%s)", self._name, cause)
+        _LOGGER.debug("Zigbee board %s: watch closed, not judged (%s)", self._name, cause)
         self._close()
 
     def _cancel_hold(self) -> None:
@@ -416,14 +416,14 @@ class HubFollowing:
         )
         if not self._issue_open:
             self._issue_open = True
-            _LOGGER.debug("light board %s: raised the hub-not-following issue", self._name)
+            _LOGGER.debug("Zigbee board %s: raised the hub-not-following issue", self._name)
 
     def _clear_issue(self) -> None:
         """Deleting a card that is not there is not an error."""
         ir.async_delete_issue(self.hass, DOMAIN, self._issue_id)
         if self._issue_open:
             self._issue_open = False
-            _LOGGER.debug("light board %s: cleared the hub-not-following issue", self._name)
+            _LOGGER.debug("Zigbee board %s: cleared the hub-not-following issue", self._name)
 
     def diagnostics(self) -> dict[str, Any]:
         return {

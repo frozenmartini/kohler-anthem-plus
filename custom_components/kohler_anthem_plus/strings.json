@@ -38,14 +38,14 @@
       "signin_blocked": "Kohler needs an extra step to sign in (for example two-factor authentication), which this integration cannot complete.",
       "no_devices": "That account has no Anthem or Anthem Plus devices. Note that an Anthem Plus touchscreen (K-28214-ASC) only adds the controller — adding the valve itself requires a first-generation Anthem touchscreen (K-28214).",
       "claim_window_closed": "The board is not accepting a new owner right now. Press its button once, then Submit again within 10 minutes.",
-      "board_cannot_connect": "Could not reach the light board. Check that it is powered and on your Wi-Fi, then Submit again."
+      "board_cannot_connect": "Could not reach the Zigbee board. Check that it is powered and on your Wi-Fi, then Submit again."
     },
     "abort": {
       "already_configured": "This Kohler account is already set up.",
       "reauth_successful": "Reconnected successfully.",
       "board_already_configured": "This board is already set up.",
       "board_already_claimed": "This board belongs to another Home Assistant, or to this one before it was rebuilt. Hold the board's button for 10 seconds until its light flashes rapidly (red on newer boards), then add it again.",
-      "board_core_too_old": "Light boards need Home Assistant 2024.11 or later.",
+      "board_core_too_old": "Zigbee boards need Home Assistant 2024.11 or later.",
       "not_a_board": "This device did not identify itself as a Zigbee Anthema board.",
       "unsupported_api": "This board runs firmware that speaks a different version of the board protocol. Update the board's firmware or this integration.",
       "ipv6_not_supported": "The board was found only by an IPv6 address, which is not supported. Make sure the board has an IPv4 address on your network."
@@ -58,10 +58,10 @@
         "title": "Zigbee Anthema board",
         "description": "{unknown_lights}",
         "data": {
-          "mirror_lights": "Mirrors these lights"
+          "mirror_lights": "Lights to control"
         },
         "data_description": {
-          "mirror_lights": "Mirrors these lights — what the touchscreen turns on, and what the touchscreen follows. Only while the role is Mirror."
+          "mirror_lights": "Lights to control — what the touchscreen turns on, and what the touchscreen follows. Only in Light mode."
         }
       }
     }
@@ -96,15 +96,21 @@
     "select": {
       "role": {
         "state": {
-          "none": "Off",
-          "mirror": "Mirror",
-          "shortcut": "Shortcut"
+          "none": "None",
+          "light": "Light",
+          "switch": "Switch",
+          "button": "Button"
         }
       }
     },
     "switch": {
       "shortcut": {
-        "name": "Shortcut"
+        "name": "Switch"
+      }
+    },
+    "button": {
+      "button": {
+        "name": "Button"
       }
     },
     "update": {

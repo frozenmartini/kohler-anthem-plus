@@ -1,4 +1,4 @@
-"""One light board's live state in Home Assistant, fed by its event stream.
+"""One Zigbee board's live state in Home Assistant, fed by its event stream.
 
 Push only, like the valve side: there is no polling interval. ``BoardStream`` follows
 ``GET /events`` for as long as the entry is loaded, and every state it delivers, from the
@@ -36,13 +36,14 @@ from .stream import BoardStream
 if TYPE_CHECKING:
     from .following import HubFollowing
     from .mirror import Mirror
+    from .shortcut import Shortcut
 
 _LOGGER = logging.getLogger(__name__)
 
 # The errors that need the user: a new claim, through the reauth flow.
 _TOKEN_REFUSED = ("unauthorized", "claim_required")
 
-# The words a refusal is shown in, after "Light board <name> ". The board's own message
+# The words a refusal is shown in, after "Zigbee board <name> ". The board's own message
 # is free text and never shown or logged.
 _COMMAND_ERRORS = {
     "unreachable": "is not answering",
@@ -110,7 +111,7 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"light board {entry.title}",
+            name=f"Zigbee board {entry.title}",
             update_interval=None,
         )
         self.api = api
@@ -131,6 +132,9 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         # Set by ``entry`` too: the hub-following watch, read by diagnostics. It listens to
         # this coordinator itself.
         self.following: HubFollowing | None = None
+        # Set by ``entry`` too: the Button's judge (and the Mode's store). It hears every
+        # state and every loss from here, after the entities have the state.
+        self.shortcut: Shortcut | None = None
 
     @callback
     def async_close(self) -> None:
@@ -155,6 +159,10 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         # calls to a task.
         if self.mirror is not None:
             self.mirror.on_state(state)
+        # Also after the entities: the judge presses the Button on a tap, and the Button
+        # must already hold this state. Never raises.
+        if self.shortcut is not None:
+            self.shortcut.on_state(state)
 
     @callback
     def _on_lost(self, err: BoardApiError) -> None:
@@ -167,6 +175,9 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         if self.mirror is not None:
             # The next state is a reconnect: the Mirror compares the lights with the board.
             self.mirror.on_lost()
+        if self.shortcut is not None:
+            # A press seen after a reconnect is not a tap: the judge seeds again.
+            self.shortcut.on_lost()
         if err.code in _TOKEN_REFUSED and not self._closed:
             # Core starts at most one reauth flow per entry; a second call while one is
             # open does nothing.
@@ -203,7 +214,7 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
             )
             # ``from None``: a service call run in the background logs the whole chain,
             # and the board's error carries its free text.
-            raise HomeAssistantError(f"Light board {self.board_name} {reason}") from None
+            raise HomeAssistantError(f"Zigbee board {self.board_name} {reason}") from None
 
     async def set_settings(
         self, *, errors: dict[str, str] | None = None, **changes: Any

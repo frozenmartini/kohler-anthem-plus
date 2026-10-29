@@ -846,7 +846,7 @@ class HubLightGroup:
     # this group is off" from "nothing has been heard about this group yet".
     seen: bool = False
     # Monotonic time (`time.monotonic()`) of the last time `is_on` moved; None until it has.
-    # Read only by a light board's hub-following watch (`light_board/following.py`); the
+    # Read only by a Zigbee board's hub-following watch (`light_board/following.py`); the
     # group sensors do not read it.
     changed_at: float | None = None
 

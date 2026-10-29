@@ -13,6 +13,10 @@ import re
 from typing import Any
 
 ROLES = ("none", "mirror", "shortcut")
+# The Mode the user picks (the select): ``light`` is the wire's ``mirror``, and ``switch`` and
+# ``button`` are both the wire's ``shortcut``; which of the two is Home Assistant's own
+# choice, kept in the entry's options.
+MODES = ("none", "light", "switch", "button")
 
 # ``zigbee.group`` (the board protocol §5): the hub's group id as hex, ``"0x000A"``.
 _HEX_GROUP = re.compile(r"(?:0[xX])?[0-9A-Fa-f]{1,4}")
@@ -112,18 +116,6 @@ class BoardState:
     @property
     def role(self) -> str | None:
         return _str(self.settings.get("role"))
-
-    @property
-    def settle_ms(self) -> int | None:
-        return _int(self.settings.get("settle_ms"))
-
-    @property
-    def rearm_ms(self) -> int | None:
-        return _int(self.settings.get("rearm_ms"))
-
-    @property
-    def off_after_s(self) -> int | None:
-        return _int(self.settings.get("off_after_s"))
 
     # -- zigbee --------------------------------------------------------------- #
     @property
@@ -231,22 +223,23 @@ class BoardState:
         ``zigbee`` and ``ha`` for ``api``."""
         return _str(self.light.get("by"))
 
-    # -- button (the Shortcut role) ------------------------------------------ #
+    # -- button (Switch or Button mode) ------------------------------------------ #
     @property
     def held(self) -> bool | None:
-        """A press is pushed and not yet released. Always false outside the Shortcut
-        role."""
+        """A press is pushed and not yet released. Always false outside Switch or Button
+        mode (the wire's ``shortcut`` role)."""
         return _bool(self.button.get("held"))
 
     @property
     def press(self) -> int | None:
-        """Presses since the board started; frozen outside the Shortcut role."""
+        """Presses since the board started; frozen outside Switch or Button mode."""
         return _int(self.button.get("press"))
 
     @property
     def release_by(self) -> str | None:
         """Who released the last press: ``api`` (or ``ha`` from a board before 0.7.0),
-        ``zigbee`` (or ``hub``), ``timeout``, or ``none``."""
+        ``zigbee`` (or ``hub``), or ``none``. A board before firmware 0.8.0 may also say
+        ``timeout``; the string passes through unchanged."""
         return _str(self.button.get("release_by"))
 
     # -- update (the firmware push, the board protocol §5 and §6.5) ------------ #

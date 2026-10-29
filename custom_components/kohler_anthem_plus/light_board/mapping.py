@@ -1,8 +1,8 @@
 """The Mirror's mapping: the hub's terms and Home Assistant's lights, in both directions.
 
-``mirror.Mirror`` keeps a board in role ``mirror`` and the real lights in step; these are
-the pure functions it uses, and ``mirror`` re-exports every one. No Home Assistant import,
-so they are tested offline.
+``mirror.Mirror`` keeps a board in Light mode (the wire's role ``mirror``) and the real
+lights in step; these are the pure functions it uses, and ``mirror`` re-exports every one.
+No Home Assistant import, so they are tested offline.
 
 * **Hub → lights** (``hub_to_service``): the hub's level is brightness as-is (1–254); a
   white sets the colour temperature, clamped to the light's own range, only on a light
@@ -15,9 +15,8 @@ so they are tested offline.
   tolerances of it is an echo. The tolerances cover a light that reports percent (level
   120 comes back as 119–122) and the hub's ten brightness steps, so no table is needed.
   The hub's hue/sat against a light that reports x/y is compared in x/y (``_hs_to_xy``).
-* **The Shortcut switch's attributes** (``press_attributes``): the press count, who
-  released the last press, and the tap's brightness and colour, read from the hub object
-  through ``hub_to_service`` as if for a light that takes every colour mode.
+* **The Switch's and the Button's attributes** (``press_attributes``): the press count
+  and who released the last press, and nothing else: no brightness or colour.
 
 A light is read through anything **State-like**: an object with ``.state`` (a string) and
 ``.attributes`` (a mapping), as HA's ``State`` is. Nothing here raises on junk input: a
@@ -28,7 +27,6 @@ from __future__ import annotations
 
 import colorsys
 import math
-import types
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -333,25 +331,22 @@ def _near(a: Any, b: Any, tolerance: int) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-# The Shortcut switch
+# The Switch and the Button (Switch or Button mode)
 # --------------------------------------------------------------------------- #
-# A State-like light that takes every colour mode and gives no kelvin range: the tap's
-# colour is shown as the hub sent it, unclamped, because there is no light to clamp to.
-_ANY_LIGHT = types.SimpleNamespace(
-    state="on", attributes={"supported_color_modes": ["color_temp", "hs", "xy"]}
-)
+# Two attributes, read from the board's ``button`` object as it is now. The tap's brightness
+# and colour are not shown: in Switch or Button mode the board is a button, not a light.
 
 
-def press_attributes(button: Mapping | Any, hub: Mapping | Any) -> dict[str, Any]:
-    """The Shortcut switch's attributes, from the board's ``button`` and ``hub`` objects.
+def press_attributes(button: Mapping | Any) -> dict[str, Any]:
+    """The Switch's and the Button's attributes, from the board's ``button`` object.
 
-    ``press`` (the count since the board started) and ``released_by`` (``api``, ``zigbee``,
-    ``timeout``; ``ha`` and ``hub`` from a board before firmware 0.7.0) from the button;
-    ``brightness`` and one of ``color_temp_kelvin``, ``hs_color``, ``xy_color`` from what the
-    touchscreen last sent, in the units a light takes. They are read from the hub object as
-    it is now, not a copy kept from the press: a change while the press is held is part of
-    that press. When the hub last said Off, or has no usable ``on``, there are no light
-    values. A key is present only when its value is known, and junk never raises.
+    ``press`` (the count since the board started; an int, never a bool) and ``released_by``
+    (who released the last press), and nothing else: no brightness or colour. The board's
+    word passes through verbatim: ``api`` (Home Assistant released it), ``zigbee`` (the
+    touchscreen's own Off), and from older firmware ``timeout`` (before 0.8.0) or ``ha`` /
+    ``hub`` (before 0.7.0). ``finished`` is Home Assistant's word, never the board's: the
+    Button writes it over this value when its automations have run. A key is present only
+    when its value is known, and junk never raises.
     """
     button = button if isinstance(button, Mapping) else {}
     data: dict[str, Any] = {}
@@ -361,5 +356,4 @@ def press_attributes(button: Mapping | Any, hub: Mapping | Any) -> dict[str, Any
     released_by = button.get("release_by")
     if isinstance(released_by, str) and released_by:
         data["released_by"] = released_by
-    data.update(hub_to_service(hub, _ANY_LIGHT)[1])  # ATTRS:hub
-    return data
+    return data  # ATTRS:press

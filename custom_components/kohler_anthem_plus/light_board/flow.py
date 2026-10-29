@@ -1,4 +1,4 @@
-"""Config-flow steps for a light board: found by zeroconf, claimed with one press.
+"""Config-flow steps for a Zigbee board: found by zeroconf, claimed with one press.
 
 A board announces itself as ``_zigbee-anthema._tcp`` (the board protocol §2; the old
 ``_kohlerlight._tcp`` is still accepted). Home Assistant
@@ -16,8 +16,8 @@ entry, the only place it lives.
 
 Discovery never finishes a flow by itself: the confirm step is always shown.
 
-**Configure** on a board entry (``LightBoardOptionsFlow``) has one field, "Mirrors these
-lights" (``mirror.Mirror``). The account entry has no Configure.
+**Configure** on a board entry (``LightBoardOptionsFlow``) has one field, "Lights to control"
+(``mirror.Mirror``, Light mode). The account entry has no Configure.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ _LOGGER = logging.getLogger(__name__)
 # Tells a board's unique id from a Kohler account's in ``.storage``.
 UNIQUE_ID_PREFIX = "lightboard-"
 
-# The oldest Core a light board runs on: the coordinator's config_entry=, _get_reauth_entry
+# The oldest Core a Zigbee board runs on: the coordinator's config_entry=, _get_reauth_entry
 # and data_updates= on async_update_reload_and_abort all arrived in 2024.11. The integration
 # as a whole supports older Cores (hacs.json), so the board kind is gated on its own, as the
 # audio node is. The "connected via" link needs 2026.8 and is simply left out before it.
@@ -53,12 +53,12 @@ MIN_CORE_VERSION = "2024.11.0"
 
 
 def board_supported() -> bool:
-    """Whether this Core is new enough for light boards."""
+    """Whether this Core is new enough for Zigbee boards."""
     return AwesomeVersion(HA_VERSION) >= AwesomeVersion(MIN_CORE_VERSION)
 
 
 class LightBoardFlowMixin:
-    """Config-flow steps for a light board. Mixed into the domain's ConfigFlow."""
+    """Config-flow steps for a Zigbee board. Mixed into the domain's ConfigFlow."""
 
     # Supplied by ConfigFlow / the flow class.
     hass: Any
@@ -152,7 +152,7 @@ class LightBoardFlowMixin:
         except BoardApiError as err:
             # The code only: the board's message is free text.
             _LOGGER.warning(
-                "Light board %s: claim refused (%s, HTTP %s)",
+                "Zigbee board %s: claim refused (%s, HTTP %s)",
                 self._board_host,
                 err.code,
                 err.status,
@@ -173,13 +173,13 @@ class LightBoardFlowMixin:
             state = BoardState(await api.state())
         except BoardApiError as err:
             _LOGGER.warning(
-                "Light board %s: claimed, but its state could not be read (%s)",
+                "Zigbee board %s: claimed, but its state could not be read (%s)",
                 self._board_host,
                 err.code,
             )
         name = state.name or self._board_name
         _LOGGER.info(
-            "Light board %s claimed (firmware %s)", name, state.fw or "unknown"
+            "Zigbee board %s claimed (firmware %s)", name, state.fw or "unknown"
         )
         return self.async_create_entry(
             title=name,
@@ -245,13 +245,15 @@ def _instance_name(discovery_info: ZeroconfServiceInfo) -> str:
 
 
 class LightBoardOptionsFlow(OptionsFlow):
-    """Configure on a board entry: "Mirrors these lights", the board's one option.
+    """Configure on a board entry: "Lights to control" (Light mode).
 
     Saving a changed list reloads the entry, which builds a new Mirror with it. The entry has
     no update listener (see ``entry``), so the flow schedules the reload itself, after it
     has written the options: the reload may start running at once, and must read the new
     list. A plain ``OptionsFlow``: Core's reloading variant would raise the board's oldest
-    Core above ``MIN_CORE_VERSION``. The options hold this one key only.
+    Core above ``MIN_CORE_VERSION``. The options hold the Mode (``entry.OPT_MODE``) too, so
+    a save merges its key into them and never replaces the dict: Core writes the dict the
+    flow returns over the options, so both the update and the returned data carry the Mode.
     """
 
     async def async_step_init(
@@ -261,12 +263,14 @@ class LightBoardOptionsFlow(OptionsFlow):
         if user_input is not None:
             ids = [eid for eid in user_input.get(key) or [] if isinstance(eid, str)]
             changed = self.hass.config_entries.async_update_entry(
-                self.config_entry, options={key: ids}
+                self.config_entry, options={**self.config_entry.options, key: ids}
             )
             # Only a changed list needs a new Mirror (``async_update_entry`` says so).
             if changed:
                 self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)  # RELOAD
-            return self.async_create_entry(title="", data={key: ids})
+            return self.async_create_entry(
+                title="", data={**self.config_entry.options, key: ids}
+            )
 
         current = self.config_entry.options.get(key)
         # A saved id that Home Assistant no longer knows (no registry entry, no state) is

@@ -10,7 +10,7 @@ from datetime import timedelta
 
 DOMAIN = "kohler_anthem_plus"
 
-# Zigbee Anthema's firmware releases, read for the light boards' Firmware update entity
+# Zigbee Anthema's firmware releases, read for the Zigbee boards' Firmware update entity
 # (``light_board/releases.py``, ``light_board/update.py``). One shared coordinator for the
 # whole integration, stored at ``hass.data[RELEASES_KEY]`` — never under
 # ``hass.data[DOMAIN]``, which the unload, services and diagnostics code read as "the
@@ -280,7 +280,7 @@ ISSUE_NOT_SET_UP = "endless_shower_not_set_up"
 ISSUE_OLD_CAPTURE_FOLDER = "old_capture_folder"
 OLD_CAPTURE_DIR = "kohler_anthem_plus_raw"
 
-# Repairs card for a light board whose light group on the Kohler hub does not follow it: the
+# Repairs card for a Zigbee board whose light group on the Kohler hub does not follow it: the
 # board changed its own light and the hub's LIGHT_STS for that group did not follow within the
 # window, twice in a row (light_board/following.py). Not fixable from HA; it clears by itself
 # at the next change the hub follows. Doubles as the `translation_key`.

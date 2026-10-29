@@ -58,7 +58,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the valve sensors, or the controller's where it is the only water source."""
-    # A light board is its own entry: none of the account's entities below.
+    # A Zigbee board is its own entry: none of the account's entities below.
     if board_entry.is_board_entry(entry):
         await board_sensor.async_setup_entry(hass, entry, async_add_entities)
         return

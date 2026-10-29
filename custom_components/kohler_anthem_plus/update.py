@@ -1,4 +1,4 @@
-"""Update entities: only light boards have them. See ``light_board.update``."""
+"""Update entities: only Zigbee boards have them. See ``light_board.update``."""
 
 from __future__ import annotations
 

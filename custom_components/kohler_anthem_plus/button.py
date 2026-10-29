@@ -1,4 +1,4 @@
-"""Buttons: only light boards have them. See ``light_board.button``."""
+"""Buttons: only Zigbee boards have them. See ``light_board.button``."""
 
 from __future__ import annotations
 

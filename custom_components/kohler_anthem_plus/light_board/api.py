@@ -1,4 +1,4 @@
-"""The light board's API (v1): what HA calls once a board is found.
+"""The Zigbee board's API (v1): what HA calls once a board is found.
 
 Plain HTTP on the house network, with the claim token in ``Authorization: Bearer`` (the
 board protocol §1, §4). The board serves no certificate, so there is nothing to pin.
@@ -279,7 +279,7 @@ class BoardApi:
         hs: tuple[int, int] | None = None,
         xy: tuple[int, int] | None = None,
     ) -> dict[str, Any]:
-        """``POST /light`` (the board protocol §6.1): what the mirrored lights are now, so
+        """``POST /light`` (the board protocol §6.1): what the lights in Light mode are now, so
         the hub shows it. Only the keys given; the board leaves the rest as they are.
 
         Returns the answer: ``{"ok": false, "ignored": …}`` inside the board's echo window
@@ -302,14 +302,14 @@ class BoardApi:
 
     async def button_release(self) -> bool:
         """``POST /button/release`` (the board protocol §6.2): Home Assistant says the
-        shortcut has run, and the board reports Off so the touchscreen clears.
+        tap has been dealt with, and the board reports Off so the touchscreen clears. A
+        press is held until it is released.
 
         ``True`` when a press was held and is now released. ``False`` for ``409
-        no_press``: there was nothing to release, because the board's own timeout or the
-        touchscreen got there first. That is a fact, not a refusal, so an automation that
-        releases at its last step does not fail on it. Every other error raises
-        ``BoardApiError`` as every other call does (``wrong_role`` outside the Shortcut
-        role, ``zigbee_busy`` …)."""
+        no_press``: there was nothing to release, because the touchscreen got there
+        first. That is a fact, not a refusal, so a release that arrives late does not
+        fail on it. Every other error raises ``BoardApiError`` as every other call does
+        (``wrong_role`` outside Switch or Button mode, ``zigbee_busy`` …)."""
         try:
             await self._request("POST", "/button/release")
         except BoardApiError as err:

@@ -1,4 +1,4 @@
-"""A light board's diagnostics: its Zigbee address, when the hub last spoke to it, and
+"""A Zigbee board's diagnostics: its Zigbee address, when the hub last spoke to it, and
 its Wi-Fi link."""
 
 from __future__ import annotations

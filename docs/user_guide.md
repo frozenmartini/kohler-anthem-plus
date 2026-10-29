@@ -663,48 +663,116 @@ move files you want to keep first.
 > but the files this integration wrote; if anything else is in there, or the delete cannot
 > finish, the card says so and nothing of yours is touched.
 
-### Light boards: Mirror
+### Zigbee boards: Mode
 
 A **Zigbee Anthema board** joins the controller's Zigbee network as a light in one of its
-light groups, and is its own device in Home Assistant. In the **Mirror** role (the board's
-**Role** setting) it keeps that group and your real lights in step: what the touchscreen does
-to the group, Home Assistant does to the lights, and when the lights change some other way — a
-wall switch, a scene, an automation — the touchscreen follows. Pick the lights under the
-board's **Configure → Mirrors these lights**; saving reloads the board. Nothing happens in
-either direction while the role is not Mirror, or while the list is empty. Use one board per
-light group. A light that goes unavailable (a wall switch that cuts its power) counts as off.
-After a Home Assistant restart the board waits for lights that have not loaded yet, so the touchscreen
-does not flicker off and on; a saved light that Home Assistant no longer knows is named in
-**Configure** so you can remove it.
+light groups, and is its own device in Home Assistant. Its **Mode**, on the board's device page,
+says what that group's tile on the Anthem+ touchscreen does:
 
-### Light boards: Shortcut
+| Mode | The tile |
+|---|---|
+| **Light** | follows your real lights, and controls them |
+| **Button** | runs your automations, and clears by itself when they have finished |
+| **Switch** | turns on and off, and your automations follow it |
+| **None** | does nothing |
 
-In the **Shortcut** role the board's light group is a button on the touchscreen, not a light.
-Tapping it on turns the board's **Shortcut** switch on; the switch turns off when the press is
-released. Start an automation with a **State** trigger on the Shortcut switch, from **Off** to
-**On**. Avoid the device page's "Shortcut turned on" trigger: it also fires when the switch comes
-back from unavailable (the board restarted or lost Wi-Fi) while a press is still held, which runs
-the automation again for the same tap.
+The board's page shows both the **Button** and the **Switch** (the Button from Home Assistant
+2026.7). The one the Mode is not
+using is greyed out (unavailable), and automations that start from it do not run. So you can
+keep a Button automation and a Switch automation both turned on, and choose between them with the
+Mode alone. In Button and Switch mode the tile's brightness and colour are ignored. Use one board
+per light group. Button mode needs Home Assistant 2026.7 or later; on an older version the Mode
+offers None, Light and Switch.
 
-The automation can treat the tile in one of two ways:
+### Zigbee boards: Light
 
-* **As a button:** the automation runs on Off → On and, as its last action, turns the Shortcut
-  switch off. That releases the press and clears the tile.
-* **As a switch:** the tile stays on until it is tapped off on the touchscreen, which turns the
-  switch off. The automation adds a second State trigger, from **On** to **Off**.
+In **Light** mode the board keeps its light group and your real lights in step: what the
+touchscreen does to the group, Home Assistant does to the lights, and when the lights change some
+other way — a wall switch, a scene, an automation — the touchscreen follows. Pick the lights under
+the board's **Configure → Lights to control**; saving reloads the board. Nothing happens in either
+direction while the Mode is not Light, or while the list is empty. A light that goes unavailable (a
+wall switch that cuts its power) counts as off. After a Home Assistant restart the board waits for
+lights that have not loaded yet, so the touchscreen does not flicker off and on; a saved light that
+Home Assistant no longer knows is named in **Configure** so you can remove it.
 
-The board's **Release after** setting releases a press on its own after that many seconds, 0 for
-never; set it to 0 for either way on today's firmware. The `released_by` attribute says who
-released the last press: `api` (Home Assistant released it; `ha` on a board running
-firmware before 0.7.0), `zigbee` (the Anthem+ touchscreen; `hub` on a board running firmware
-before 0.7.0) or `timeout`, and `none` until the first
-release since the board started. The switch also carries `press` (a count since the board
-started) and the tap's `brightness` and colour (`color_temp_kelvin`, `hs_color` or `xy_color`).
-The brightness and colour are gone once the touchscreen turns the tile off, so read them on the
-Off → On trigger. Turning the switch on from Home Assistant does nothing, and it is unavailable
-while the board is in another role.
+### Zigbee boards: Button
 
-### Light boards: Firmware
+Tapping the tile on presses the board's **Button**. Start an automation with the **Button pressed**
+trigger on it:
+
+```yaml
+triggers:
+  - trigger: button.pressed
+    target:
+      entity_id: button.zigbee_anthema_33c544_button
+```
+
+The tile stays lit while the automations the tap started are running, and **clears by itself when
+they have all finished**. Your automation does not need to turn anything off. The tile **stays lit**
+when something went wrong, so you can see it from the shower:
+
+* an automation stopped on an error, or at a **Stop** action set to stop with an error;
+* no automation ran for the tap at all — none starts from this Button, or the one that does is
+  turned off.
+
+Everything else counts as done and clears the tile: an automation that reached its end; one that
+ended early at a condition among its actions, or at a wait that timed out; one that ignored the tap
+because its own conditions said no; one that ignored it because it was still running from an
+earlier tap (mode **single**). So several automations can share one tile, each choosing its moment
+with conditions — morning and evening, say. Only automations that have started count: one whose
+trigger is still waiting out a **for** does not hold the tile.
+
+Two more cases count as done and clear the tile: a condition among the actions that Home
+Assistant could not check (a template error), which counts as false, as it does in the
+automation's own trace; and an automation turned off, or automations reloaded, while it runs.
+
+A tile that stays lit clears when you tap it off on the touchscreen. Tapping it off while
+automations are running clears the tile at once; the automations carry on to their end.
+
+**Use the Button pressed trigger — not a State trigger, and not the trigger on the board's device
+page.** The Button's state is the time of its last press, and it also changes when the Button comes
+back from greyed out: a Mode change, a Home Assistant restart, the board restarting or losing
+Wi-Fi. A State trigger and the device page's trigger fire on that, and run your automation with no
+tap. Button pressed does not.
+
+**An automation written in YAML needs an `id:`.** From Home Assistant 2026.10.1, an automation without
+one keeps no trace, so the board can see when it finishes but not whether it failed: an error in it
+clears the tile. On earlier versions such an automation is judged by its running count only, with
+the same result: an error in it clears the tile. Automations made in the automation editor always
+have an id.
+
+Pressing the Button from Home Assistant — its **Press**, an action, a voice assistant — runs the same
+automations, as one more way to start them. The board does nothing then: the tile stays dark.
+
+The Button's `released_by` attribute says how the last tap ended: `finished` (its automations
+finished), `zigbee` (tapped off on the touchscreen) or `api` (Home Assistant released it another
+way, such as the Mode being changed during the tap). `press` counts the taps since the board
+started.
+
+### Zigbee boards: Switch
+
+Tapping the tile on turns the board's **Switch** on; tapping it off turns the Switch off. Start an
+automation with a **State** trigger from **Off** to **On**, and add one from **On** to **Off** if
+something should happen when the tile is tapped off:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: switch.zigbee_anthema_33c544_switch
+    from: "off"
+    to: "on"
+```
+
+Naming the **from** state leaves out the Switch coming back from greyed out. Avoid the device page's
+"Switch turned on" trigger: it also fires when the Switch comes back from unavailable (the board
+restarted or lost Wi-Fi) while the tile is still on, which runs the automation again for the same
+tap.
+
+Home Assistant never clears the tile by itself in Switch mode. Turning the Switch off from Home
+Assistant (an automation's action, say) clears it; turning it on from Home Assistant does nothing.
+The Switch carries the same `released_by` and `press` attributes as the Button, without `finished`.
+
+### Zigbee boards: Firmware
 
 Each board has a **Firmware** update card on its device page. It shows the version the board runs
 and the newest published release of Zigbee Anthema (`frozenmartini/zigbee-anthema` on GitHub), with
@@ -725,7 +793,7 @@ has not reported the new version within 11 minutes, the card stops showing *inst
 warning in the log names the version the board does report: wait until the board is online again,
 check which version the card shows, and press **Install** again if it is still the old one.
 
-### Light boards: Kohler Anthem+ not following
+### Zigbee boards: Kohler Anthem+ not following
 
 A **Repairs** card (Settings → System → Repairs) reading "Light group A isn't following" a board
 means the board changed its own light, and its light group on Kohler Anthem+ did not follow. The one
@@ -787,8 +855,8 @@ the Konnect app and they follow.
 
 The Kohler account has no Configure dialog — every setting that can change after setup is an
 entity on the device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), where automations
-and dashboards can reach it too. A light board's entry has one, for its Mirror (see
-*Light boards: Mirror*).
+and dashboards can reach it too. A Zigbee board's entry has one, for its Light mode (see
+*Zigbee boards: Light*).
 
 ### Diagnostics
 

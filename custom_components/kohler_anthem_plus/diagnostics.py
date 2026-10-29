@@ -252,8 +252,8 @@ def _coordinator(
 
 
 def _board_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    """A light board: its entry data without the token, its options (the mirrored
-    lights' entity ids), the last state it sent, and what its Mirror remembers. The board
+    """A Zigbee board: its entry data without the token, its options (the Mode and the
+    lights to control), the last state it sent, and what its Light mode remembers. The board
     masks its webhook in the state itself; nothing else there is secret."""
     coordinator = getattr(entry, "runtime_data", None)
     data = getattr(coordinator, "data", None)

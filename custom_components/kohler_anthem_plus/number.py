@@ -30,8 +30,6 @@ from .anthem_plus.valve_hex import celsius_to_unit, unit_to_celsius
 from .const import DOMAIN, UI_TEMPERATURE_MAX_F, UI_TEMPERATURE_MIN_F
 from .coordinator import KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerValveEntity
-from .light_board import entry as board_entry
-from .light_board import number as board_number
 
 
 async def async_setup_entry(
@@ -43,10 +41,6 @@ async def async_setup_entry(
 
     No flow number, deliberately — see the module docstring.
     """
-    # A light board is its own entry: none of the account's entities below.
-    if board_entry.is_board_entry(entry):
-        await board_number.async_setup_entry(hass, entry, async_add_entities)
-        return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     # The controller offers no live temperature or flow control — only favourites — so a
     # controller-only account gets nothing here. One set per valve otherwise, each with

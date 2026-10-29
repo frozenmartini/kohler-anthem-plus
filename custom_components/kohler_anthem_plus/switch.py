@@ -64,7 +64,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up a switch per outlet, per zone, when the account has a valve."""
-    # A light board is its own entry: its Shortcut switch, none of the account's.
+    # A Zigbee board is its own entry: its Switch, none of the account's.
     if board_entry.is_board_entry(entry):
         await board_switch.async_setup_entry(hass, entry, async_add_entities)
         return

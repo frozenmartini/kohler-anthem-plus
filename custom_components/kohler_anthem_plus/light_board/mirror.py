@@ -1,8 +1,8 @@
-"""Mirror: a board in role ``mirror`` and the real lights it stands for, kept in step.
+"""Mirror: a board in Light mode (role ``mirror``) and the real lights it stands for, kept in step.
 
 The board is a fake bulb in a hub group. The hub's commands reach it and, through its
 event stream, Home Assistant, which turns them into ``light.turn_on`` / ``turn_off`` on the
-lights the user picked ("Mirrors these lights", the board entry's option). When those
+lights the user picked ("Lights to control", the board entry's option). When those
 lights change otherwise (a wall switch, a scene), HA tells the board with ``POST /light``
 and the board reports it to the hub as a real bulb would. **The hub is never commanded**
 (the board protocol §6.1, §8): a command would come back round as a new change.
@@ -14,7 +14,7 @@ number: the hub's last command may be hours old, and a restart must not turn the
 lights to it. A board that rebooted counts from zero again, so a lower number re-seeds.
 After either, and on the first state after a lost link, the lights are compared with the
 board's own light and posted when they differ (a change missed while HA or the board was
-away), and when the role changes into ``mirror``. The board's uptime going back counts as a
+away), and when the board enters Light mode (``mirror``). The board's uptime going back counts as a
 reboot too: a board whose number was still zero shows no lower one. On a reconnect where the
 hub moved too, the hub wins. While a mirrored light has not loaded yet (a registered entity
 with no state, or Core's restored placeholder), nothing is posted; a light HA no longer
@@ -26,7 +26,7 @@ again at the board's next state, by the same compare-and-post.
 **No loops.** Each direction remembers the last state it sent, quantised (``mapping``),
 and a light change within tolerance of either is dropped. The board itself ignores a
 ``POST /light`` for 3 s after a hub command; a post it ignored is checked again once that
-window has passed (``RECHECK_SECONDS``). Only while the role is ``mirror`` and the
+window has passed (``RECHECK_SECONDS``). Only while in Light mode (``mirror``) and the
 list is not empty; otherwise nothing, either way.
 """
 
@@ -66,9 +66,9 @@ _ROLE_MIRROR = "mirror"
 # this long after, with a margin.
 RECHECK_SECONDS = 3.5
 
-# After "Light board <name> " (``BoardCoordinator.command``).
+# After "Zigbee board <name> " (``BoardCoordinator.command``).
 _POST_ERRORS = {
-    "wrong_role": "is not in the Mirror role, so it does not take the lights' state",
+    "wrong_role": "is not in Light mode, so it does not take the lights' state",
 }
 
 
@@ -161,7 +161,7 @@ class Mirror:
         try:
             self._judge(state)
         except Exception:  # noqa: BLE001 - the stream and the entities must carry on
-            _LOGGER.exception("Light board %s: the Mirror could not read a state", self._name)
+            _LOGGER.exception("Zigbee board %s: the Mirror could not read a state", self._name)
 
     def _judge(self, state: BoardState) -> None:
         seq = state.hub_seq
@@ -198,7 +198,7 @@ class Mirror:
                     # A colour or a level written to a group that is off and stays off:
                     # nothing changed on the touchscreen, so nothing changes on the lights.
                     _LOGGER.debug(
-                        "Light board %s: hub command %d changed an off group; nothing applied",
+                        "Zigbee board %s: hub command %d changed an off group; nothing applied",
                         self._name, seq,
                     )
                     if reconnect or pending or previous_role != _ROLE_MIRROR:  # RECONCILE:offoff
@@ -217,7 +217,7 @@ class Mirror:
 
     def _schedule(self, coro: Coroutine[Any, Any, None]) -> None:
         task = self._entry.async_create_task(
-            self.hass, coro, f"light board {self._name} mirror"
+            self.hass, coro, f"Zigbee board {self._name} mirror"
         )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -261,11 +261,11 @@ class Mirror:
 
     def _warn_once(self, entity_id: str, what: str) -> None:
         if entity_id in self._warned:
-            _LOGGER.debug("Light board %s: %s %s", self._name, entity_id, what)
+            _LOGGER.debug("Zigbee board %s: %s %s", self._name, entity_id, what)
             return
         self._warned.add(entity_id)
         _LOGGER.warning(
-            "Light board %s: %s %s; the other mirrored lights still follow Anthem+",
+            "Zigbee board %s: %s %s; the other mirrored lights still follow Anthem+",
             self._name, entity_id, what,
         )
 
@@ -307,7 +307,7 @@ class Mirror:
                 return  # its load comes through here again and posts only if it differs
             body = lights_to_board(states)
             if self._last_from_hub is not None and states_match(body, self._last_from_hub):  # GUARD:echo
-                _LOGGER.debug("Light board %s: the lights echo the hub; not posted", self._name)
+                _LOGGER.debug("Zigbee board %s: the lights echo the hub; not posted", self._name)
                 return
             if self._last_sent is not None and states_match(body, self._last_sent):  # GUARD:repeat
                 return
@@ -378,7 +378,7 @@ class Mirror:
             # one re-check once the window has passed settles it.
             self._last_sent = None
             _LOGGER.debug(
-                "Light board %s ignored the lights' state (%s)", self._name, answer.get("ignored")
+                "Zigbee board %s ignored the lights' state (%s)", self._name, answer.get("ignored")
             )
             self._schedule_recheck()
             return
