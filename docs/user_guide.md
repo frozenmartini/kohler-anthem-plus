@@ -708,7 +708,10 @@ triggers:
 ```
 
 The tile stays lit while the automations the tap started are running, and **clears by itself when
-they have all finished**. Your automation does not need to turn anything off. The tile **stays lit**
+they have all finished**, but never sooner than 3 seconds after the board turns on, so that the
+controller's dimming fade has ended. The touchscreen itself turns the board on about 2 seconds after
+your tap, so the tile stays lit for about 5 seconds at the least. Your automation does not need to
+turn anything off. The tile **stays lit**
 when something went wrong, so you can see it from the shower:
 
 * an automation stopped on an error, or at a **Stop** action set to stop with an error;

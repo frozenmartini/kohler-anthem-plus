@@ -5,7 +5,8 @@ the tile stays lit until something releases it. In **Button mode** Home Assistan
 on a tap this presses the board's Button entity under a context of its own, collects the
 automation runs that press started (their context's parent is the press), reads each
 run's trace when it ends, and releases the press (``POST /button/release``) when every
-run is done. A run that went wrong keeps the tile lit: the touchscreen's Off clears it.
+run is done, but never sooner than ``_MIN_HOLD_S`` after the tap. A run that went wrong
+keeps the tile lit: the touchscreen's Off clears it.
 In **Switch mode** nothing here acts; the Switch follows ``held`` as a level.
 
 **A tap** is ``held`` rising from false to true between two states on the same link.
@@ -40,6 +41,7 @@ from __future__ import annotations
 # The trace helpers and the automation event also wait for the components to be there.
 from datetime import datetime
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 from . import judge
@@ -62,6 +64,11 @@ _RECHECK_DELAY_S = 0.1
 # The safety poll while a press is open: a missed state change, a degraded run, and the
 # release tried again after the board said busy. Not a setting, and it ends nothing.
 _POLL_S = 2.0
+# The shortest time a press is held before the judge releases it, counted from the tap.
+# The hub turns a group on with MoveToLevelWithOnOff and a fade of up to 3.0 s (its Slow
+# dimming speed); a release that lands inside the fade is undone when the fade turns the
+# board back on (house check, 2026-10-29). Not a setting.
+_MIN_HOLD_S = 3.0
 
 # The wire's role for Switch and Button mode (``state.ROLES``).
 _ROLE_SHORTCUT = "shortcut"
@@ -116,6 +123,8 @@ class _Press:
     def __init__(self, ctx: Context, t0: datetime, number: int | None) -> None:
         self.ctx = ctx
         self.t0 = t0
+        # When the tap was heard, for ``_MIN_HOLD_S``.
+        self.at = time.monotonic()
         # The board's own count of presses (``button.press``); may be ``None``.
         self.number = number
         self.runs: dict[str, _Run] = {}
@@ -156,6 +165,7 @@ class Shortcut:
         self._unsub_triggered: Callable[[], None] | None = None
         self._recheck_cancel: Callable[[], None] | None = None
         self._poll_cancel: Callable[[], None] | None = None
+        self._hold_cancel: Callable[[], None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()
         # One recheck at a time; a request that lands meanwhile runs once more after it.
         self._checking = False
@@ -372,6 +382,28 @@ class Shortcut:
 
         self._recheck_cancel = async_call_later(self.hass, _RECHECK_DELAY_S, _due)
 
+    def _schedule_hold(self, press: _Press, wait: float) -> None:
+        """Every run is done before ``_MIN_HOLD_S``: judge again when it is up. A run that
+        starts meanwhile joins the press and is waited for."""
+        if not self._live(press) or self._hold_cancel is not None:
+            return
+        from homeassistant.core import callback  # noqa: PLC0415
+        from homeassistant.helpers.event import async_call_later  # noqa: PLC0415
+
+        @callback
+        def _due(_now: Any) -> None:
+            self._hold_cancel = None
+            if self._live(press):
+                self._schedule(self._recheck(press))
+
+        _LOGGER.debug(
+            "Zigbee board %s: press %s: every run is done; held %.1f s more",
+            self._name,
+            press.number,
+            wait,
+        )
+        self._hold_cancel = async_call_later(self.hass, wait, _due)
+
     def _arm_poll(self, press: _Press) -> None:
         """The safety poll: a recheck every ``_POLL_S`` while the press is open."""
         from homeassistant.core import callback  # noqa: PLC0415
@@ -456,6 +488,10 @@ class Shortcut:
                 return
         if any(run.outcome is None for run in press.runs.values()):
             return  # still running
+        wait = _MIN_HOLD_S - (time.monotonic() - press.at)
+        if wait > 0:  # JUDGE:hold
+            self._schedule_hold(press, wait)
+            return
         await self._release(press)
 
     async def _read(self, press: _Press, run: _Run) -> None:
@@ -670,6 +706,9 @@ class Shortcut:
         if self._poll_cancel is not None:
             self._poll_cancel()
             self._poll_cancel = None
+        if self._hold_cancel is not None:
+            self._hold_cancel()
+            self._hold_cancel = None
 
     def _warn_degraded(self, press: _Press, run: _Run) -> None:
         self._warn(

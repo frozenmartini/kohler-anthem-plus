@@ -306,6 +306,12 @@ level it already holds, so on and off look instant; Off is a plain OnOff Off wit
 Colour and white changes are instant whatever the setting (0.1 s, `0x0001`). A brightness changed
 while the group is off is held until the On, so that On does fade from the old level to the new one.
 
+**A device that turns itself off during that transition can be turned back on** (2026-10-29). A Zigbee
+Anthema board that switched its light off 0.1–0.35 s after the hub's On, inside a Fast or Medium transition,
+was on again moments later. The hub sent nothing more, so the touchscreen's tile stayed lit. This was seen on
+Zigbee Anthema boards only; other devices may behave differently. A device should therefore wait out the
+longest transition, 3.0 s (Slow), before it switches itself off after an On.
+
 **The touchscreen waits before it sends.** An On or a setting change reaches the Zigbee network about
 2 s after the tap, and a run of taps is sent as one command about 2 s after the last of them. An Off
 is quicker: about 1 s. Once the command is sent, bulbs react at once. This is the touchscreen's own behaviour, observed by eye; the
