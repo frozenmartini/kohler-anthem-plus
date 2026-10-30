@@ -16,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     EntityCategory,
+    Platform,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
@@ -73,8 +74,10 @@ SENSORS = (
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    coordinator: BoardCoordinator = entry.runtime_data
-    async_add_entities(BoardSensor(coordinator, d) for d in SENSORS)
+    def add(coordinator: BoardCoordinator) -> None:
+        async_add_entities(BoardSensor(coordinator, d) for d in SENSORS)
+
+    entry.runtime_data.async_register_platform(Platform.SENSOR, add)
 
 
 class BoardSensor(BoardEntity, SensorEntity):

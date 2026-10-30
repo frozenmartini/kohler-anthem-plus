@@ -59,7 +59,7 @@ class Release:
 
 
 class ZigbeeAnthemaReleases(DataUpdateCoordinator[Release | None]):
-    """One per Home Assistant, shared by every board entry. ``data`` is None until the
+    """One per Home Assistant, shared by every board. ``data`` is None until the
     first answer, and stays the last good answer through an outage."""
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -184,8 +184,8 @@ def async_get_releases(hass: HomeAssistant) -> ZigbeeAnthemaReleases:
     releases = hass.data.get(RELEASES_KEY)
     if releases is None:
         releases = hass.data[RELEASES_KEY] = ZigbeeAnthemaReleases(hass)
-        # A background task, not the entry's: it must outlive the first board entry, and no
-        # board entry waits on GitHub to load.
+        # A background task, not the entry's: it must outlive the boards' entry, and no
+        # board waits on GitHub to load.
         hass.async_create_background_task(
             releases.async_refresh(), "Zigbee Anthema releases first fetch"
         )

@@ -48,21 +48,17 @@
       "board_core_too_old": "Zigbee boards need Home Assistant 2024.11 or later.",
       "not_a_board": "This device did not identify itself as a Zigbee Anthema board.",
       "unsupported_api": "This board runs firmware that speaks a different version of the board protocol. Update the board's firmware or this integration.",
-      "ipv6_not_supported": "The board was found only by an IPv6 address, which is not supported. Make sure the board has an IPv4 address on your network."
+      "ipv6_not_supported": "The board was found only by an IPv6 address, which is not supported. Make sure the board has an IPv4 address on your network.",
+      "board_added": "{name} was added to Zigbee Anthema boards.",
+      "board_removed": "This board is no longer set up."
     },
     "flow_title": "{name}"
   },
   "options": {
     "step": {
       "init": {
-        "title": "Zigbee Anthema board",
-        "description": "{unknown_lights}",
-        "data": {
-          "mirror_lights": "Lights to control"
-        },
-        "data_description": {
-          "mirror_lights": "Lights to control \u2014 what the touchscreen turns on, and what the touchscreen follows. Only in Light mode."
-        }
+        "title": "Lights to control",
+        "description": "For each board, the lights the touchscreen turns on, and the lights the touchscreen follows. A board uses its list only in Light mode. Saving restarts only the boards whose list changed.{unknown_lights}"
       }
     }
   },

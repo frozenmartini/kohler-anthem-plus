@@ -34,6 +34,7 @@ from homeassistant.components.update import (
     UpdateEntityFeature,
 )
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -94,7 +95,11 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     releases = async_get_releases(hass)
-    async_add_entities([BoardFirmwareUpdate(entry.runtime_data, releases)])
+
+    def add(coordinator: BoardCoordinator) -> None:
+        async_add_entities([BoardFirmwareUpdate(coordinator, releases)])
+
+    entry.runtime_data.async_register_platform(Platform.UPDATE, add)
 
 
 class BoardFirmwareUpdate(BoardEntity, UpdateEntity):

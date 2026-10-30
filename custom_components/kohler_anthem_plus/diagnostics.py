@@ -54,6 +54,10 @@ from .const import (
 )
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .light_board import entry as board_entry
+from .light_board import store
+
+# A board's row in the boards entry: the token never leaves Home Assistant.
+_BOARD_REDACT = {store.ROW_TOKEN}
 
 # Entry.data/options keys whose VALUES are secrets or identity. Everything else in the
 # entry is validation-relevant configuration (model choice, outlet split, units, learned
@@ -251,23 +255,40 @@ def _coordinator(
     return hass.data[DOMAIN][entry.entry_id]
 
 
-def _board_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
-    """A Zigbee board: its entry data without the token, its options (the Mode and the
-    lights to control), the last state it sent, and what its Light mode remembers. The board
-    masks its webhook in the state itself; nothing else there is secret."""
-    coordinator = getattr(entry, "runtime_data", None)
+def _board_report(
+    entry: ConfigEntry, board_id: str, row: dict[str, Any]
+) -> dict[str, Any]:
+    """One board: its row without the token, its options (the Mode and the lights to
+    control), the last state it sent, and what its Light mode remembers. The board masks
+    its webhook in the state itself; nothing else there is secret."""
+    runtime = getattr(entry, "runtime_data", None)
+    boards = getattr(runtime, "boards", None) or {}
+    coordinator = getattr(boards.get(board_id), "coordinator", None)
     data = getattr(coordinator, "data", None)
     mirror = getattr(coordinator, "mirror", None)
     following = getattr(coordinator, "following", None)
-    # Not async_get_releases: a diagnostics download must not start a fetch.
-    releases = hass.data.get(RELEASES_KEY)
     return {
-        "kind": board_entry.KIND_LIGHT_BOARD,
-        "entry": async_redact_data(dict(entry.data), board_entry.TO_REDACT),
-        "options": async_redact_data(dict(entry.options), board_entry.TO_REDACT),
+        "data": async_redact_data(row, _BOARD_REDACT),
+        "options": async_redact_data(store.board_options(entry, board_id), _BOARD_REDACT),
         "state": data.raw if data is not None else None,
         "mirror": mirror.diagnostics() if mirror is not None else None,
         "following": following.diagnostics() if following is not None else None,
+    }
+
+
+def _board_diagnostics(
+    hass: HomeAssistant, entry: ConfigEntry, only_board: str | None = None
+) -> dict[str, Any]:
+    """The boards entry: every board, or just ``only_board`` (a device page). ``releases``
+    is the shared firmware check and appears once."""
+    rows = store.board_rows(entry)
+    if only_board is not None:
+        rows = {bid: row for bid, row in rows.items() if bid == only_board}
+    # Not async_get_releases: a diagnostics download must not start a fetch.
+    releases = hass.data.get(RELEASES_KEY)
+    return {
+        "kind": store.KIND_LIGHT_BOARD,
+        "boards": {bid: _board_report(entry, bid, row) for bid, row in rows.items()},
         "releases": releases.diagnostics() if releases is not None else None,
     }
 
@@ -284,9 +305,11 @@ async def async_get_config_entry_diagnostics(
 async def async_get_device_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry, device: DeviceEntry
 ) -> dict[str, Any]:
-    """Diagnostics from any device page — same report, whichever button was pressed."""
+    """Diagnostics from any device page — same report, whichever button was pressed. A
+    board's device page reports only that board (its ``board_<id>`` identifier)."""
     if board_entry.is_board_entry(entry):
-        return _board_diagnostics(hass, entry)
+        mine = store.board_id_of_identifiers(device.identifiers) or ""
+        return _board_diagnostics(hass, entry, only_board=mine)
     coordinator = _coordinator(hass, entry)
     requested_for = "unknown_device"
     for domain, identifier in device.identifiers:

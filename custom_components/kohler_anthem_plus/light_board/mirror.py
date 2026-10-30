@@ -2,7 +2,7 @@
 
 The board is a fake bulb in a hub group. The hub's commands reach it and, through its
 event stream, Home Assistant, which turns them into ``light.turn_on`` / ``turn_off`` on the
-lights the user picked ("Lights to control", the board entry's option). When those
+lights the user picked ("Lights to control", this board's option in the entry). When those
 lights change otherwise (a wall switch, a scene), HA tells the board with ``POST /light``
 and the board reports it to the hub as a real bulb would. **The hub is never commanded**
 (the board protocol §6.1, §8): a command would come back round as a new change.
@@ -59,8 +59,6 @@ __all__ = [
 
 _LOGGER = logging.getLogger(__name__)
 
-# ``entry.OPT_MIRROR_LIGHTS``, read by name: ``entry`` imports this module.
-_OPT_MIRROR_LIGHTS = "mirror_lights"
 _ROLE_MIRROR = "mirror"
 # A post the board ignored (its echo window is 3 s after a hub command) is checked again
 # this long after, with a margin.
@@ -73,18 +71,21 @@ _POST_ERRORS = {
 
 
 class Mirror:
-    """One board's Mirror. The light list is read once, here: changing the option
-    reloads the entry, which builds a new Mirror with nothing remembered."""
+    """One board's Mirror. The light list is read once, here, from this board's own
+    options: a changed list restarts this board's Mirror, which is built anew with nothing
+    remembered; the other boards' Mirrors are left running."""
 
     def __init__(
         self, hass: HomeAssistant, coordinator: BoardCoordinator, entry: ConfigEntry
     ) -> None:
         import asyncio  # noqa: PLC0415 - see the imports above
 
+        from .store import OPT_MIRROR_LIGHTS, board_options  # noqa: PLC0415 - see above
+
         self.hass = hass
         self._coordinator = coordinator
         self._entry = entry
-        lights = entry.options.get(_OPT_MIRROR_LIGHTS)
+        lights = board_options(entry, coordinator.board_id).get(OPT_MIRROR_LIGHTS)
         self._lights: list[str] = (
             [eid for eid in lights if isinstance(eid, str)] if isinstance(lights, list) else []
         )

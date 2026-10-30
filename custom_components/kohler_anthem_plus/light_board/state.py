@@ -15,7 +15,7 @@ from typing import Any
 ROLES = ("none", "mirror", "shortcut")
 # The Mode the user picks (the select): ``light`` is the wire's ``mirror``, and ``switch`` and
 # ``button`` are both the wire's ``shortcut``; which of the two is Home Assistant's own
-# choice, kept in the entry's options.
+# choice, kept in the board's options in the entry.
 MODES = ("none", "light", "switch", "button")
 
 # ``zigbee.group`` (the board protocol §5): the hub's group id as hex, ``"0x000A"``.

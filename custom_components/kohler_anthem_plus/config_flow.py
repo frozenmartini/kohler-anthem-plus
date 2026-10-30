@@ -99,8 +99,10 @@ def _valve_schema() -> vol.Schema:
 class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN):
     """Handle the Kohler Anthem Plus config flow.
 
-    Two kinds of entry share it: a Kohler account (``user``, signed in by hand) and a
-    Zigbee board (``zeroconf``, found on the network; ``light_board.flow``).
+    Two kinds of entry share it: a Kohler account per account (``user``, signed in by
+    hand), and one Zigbee Anthema boards entry for every board (``zeroconf``, found on the
+    network; ``light_board.flow``). A board found later is added to that entry, never given
+    an entry of its own.
     """
 
     VERSION = 1
@@ -111,8 +113,9 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     # latent bug besides: saving it replaced the entry's options wholesale with its single
     # key, which would have wiped the stored warmup keys the moment anyone used Configure.
     # The entities that persist to `entry.options` still do; only the dialog is gone.
-    # A Zigbee board's entry has one (Lights to control: one key, nothing to wipe); the
-    # account entry still has none.
+    # The Zigbee Anthema boards entry has one (every board's Lights to control on one page:
+    # it sets one key of each changed board and returns the whole options); the account
+    # entry still has none.
 
     @classmethod
     @callback
@@ -307,8 +310,9 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     ) -> ConfigFlowResult:
         """The stored refresh token expired or was revoked; ask for the password again.
 
-        A Zigbee board's entry has its own reauth: its token was refused, and the fix is
-        a press of the board's button, not a password."""
+        The Zigbee Anthema boards entry has its own reauth, one board at a time (the flow's
+        ``board_id`` context): that board's token was refused, and the fix is a press of
+        the board's button, not a password."""
         # Read from entry_data, not _get_reauth_entry(): that arrived in Core 2024.11, and
         # the account's reauth must keep working on the older Cores it supports.
         if entry_data.get(board_entry.DATA_KIND) == board_entry.KIND_LIGHT_BOARD:

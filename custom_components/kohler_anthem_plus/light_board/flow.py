@@ -10,31 +10,42 @@ entry, the only place it lives.
 * **No manual add.** ``async_step_user`` stays the Kohler sign-in; a board is added by
   discovery only.
 * **A board that moved** gets its new address from its next announcement, whatever else
-  is true, so that check comes before every other one after the unique id is set.
-* **A refused token** brings the user to ``board_reauth``: hold the board's button for
-  10 s, which clears its claim and nothing else, then Submit claims it again.
+  is true, so that check comes before every other one after the unique id is set. The
+  flow writes the row itself and restarts that board; the unique-id helper's address-update
+  argument is never used, because it would reload the entry and every board in it.
+* **A refused token** brings the user to ``board_reauth`` for that board (the flow's
+  ``board_id`` context): hold the board's button for 10 s, which clears its claim and
+  nothing else, then Submit claims it again.
 
 Discovery never finishes a flow by itself: the confirm step is always shown.
 
-**Configure** on a board entry (``LightBoardOptionsFlow``) has one field, "Lights to control"
-(``mirror.Mirror``, Light mode). The account entry has no Configure.
+**Configure** on the boards entry (``LightBoardOptionsFlow``) is one page with a "Lights to
+control" field for every board (``mirror.Mirror``, Light mode). The account entry has no
+Configure.
 """
 
 from __future__ import annotations
 
+import copy
 import logging
 from typing import TYPE_CHECKING, Any
 
 import voluptuous as vol
 from awesomeversion import AwesomeVersion
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import ConfigFlowResult, OptionsFlow
 from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+)
 
 from . import entry as board_entry
+from . import store
 from .api import API_VERSION, DEFAULT_PORT, BoardApi, BoardApiError
+from .coordinator import find_board_device
 from .state import BoardState
 
 if TYPE_CHECKING:
@@ -45,8 +56,8 @@ _LOGGER = logging.getLogger(__name__)
 # Tells a board's unique id from a Kohler account's in ``.storage``.
 UNIQUE_ID_PREFIX = "lightboard-"
 
-# The oldest Core a Zigbee board runs on: the coordinator's config_entry=, _get_reauth_entry
-# and data_updates= on async_update_reload_and_abort all arrived in 2024.11. The integration
+# The oldest Core a Zigbee board runs on: the coordinator's config_entry= and _get_reauth_entry
+# arrived in 2024.11. The integration
 # as a whole supports older Cores (hacs.json), so the board kind is gated on its own, as the
 # audio node is. The "connected via" link needs 2026.8 and is simply left out before it.
 MIN_CORE_VERSION = "2024.11.0"
@@ -89,13 +100,15 @@ class LightBoardFlowMixin:
             return self.async_abort(reason="ipv6_not_supported")
         port = discovery_info.port or DEFAULT_PORT
         await self.async_set_unique_id(f"{UNIQUE_ID_PREFIX}{board_id}")
-        # A board already set up here gets its new address before any other check, so
-        # a board that moved is always followed. This reloads its entry.
+        # A board already in the shared entry gets its new address before any other check,
+        # so a board that moved is always followed. Only that board restarts.
+        shared = store.shared_entry(self.hass)
+        if shared is not None and store.board_row(shared, board_id) is not None:  # FLOW:known
+            await self._async_follow_board(shared, board_id, discovery_info.host, port)
+            return self.async_abort(reason="board_already_configured")
+        # No address update here: it would reload the whole entry. This now matches only
+        # an Ignored board (its entry keeps the flow's unique id).
         self._abort_if_unique_id_configured(
-            updates={
-                board_entry.DATA_HOST: discovery_info.host,
-                board_entry.DATA_PORT: port,
-            },
             # Not the default reason: its text speaks of a Kohler account.
             error="board_already_configured",
         )
@@ -113,6 +126,26 @@ class LightBoardFlowMixin:
         self._board_name = _instance_name(discovery_info) or board_id
         self.context["title_placeholders"] = {"name": self._board_name}
         return await self.async_step_board_confirm()
+
+    async def _async_follow_board(
+        self, entry: Any, board_id: str, host: str, port: int
+    ) -> None:
+        """Write a known board's announced address into its row and restart that board.
+        An unchanged address writes and restarts nothing."""
+        row = store.board_row(entry, board_id)
+        if row is None or (
+            row.get(store.ROW_HOST) == host and row.get(store.ROW_PORT, DEFAULT_PORT) == port
+        ):
+            return
+        row[store.ROW_HOST] = host
+        row[store.ROW_PORT] = port
+        self.hass.config_entries.async_update_entry(
+            entry, data=store.with_board(entry.data, board_id, row)
+        )
+        # Also while the entry is loading: a board it has already started is on the old
+        # address. The restart does nothing when the entry is not loaded; its next load
+        # reads the row.
+        await _async_restart(self.hass, entry, board_id)
 
     async def async_step_board_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -178,19 +211,37 @@ class LightBoardFlowMixin:
                 err.code,
             )
         name = state.name or self._board_name
+        board_id = state.board_id or self._board_id
         _LOGGER.info(
             "Zigbee board %s claimed (firmware %s)", name, state.fw or "unknown"
         )
+        row = {
+            store.ROW_HOST: self._board_host,
+            store.ROW_PORT: self._board_port,
+            store.ROW_TOKEN: api.token,
+            store.ROW_MAC: self._board_mac,
+            store.ROW_NAME: name,
+        }
+        # Read again here, after the claim's ``await``: two boards confirmed together must
+        # give one entry. Nothing is awaited between this read and the return.
+        shared = store.shared_entry(self.hass)
+        if shared is not None:
+            known = store.board_row(shared, board_id) is not None
+            self.hass.config_entries.async_update_entry(
+                shared, data=store.with_board(shared.data, board_id, row)
+            )
+            # a board claimed again restarts; a new one starts
+            await _async_restart(self.hass, shared, board_id, add=not known)
+            return self.async_abort(
+                reason="board_added", description_placeholders={"name": name}
+            )
+        await self.async_set_unique_id(store.BOARDS_UNIQUE_ID, raise_on_progress=False)
         return self.async_create_entry(
-            title=name,
+            title=store.BOARDS_TITLE,
             data={
-                board_entry.DATA_KIND: board_entry.KIND_LIGHT_BOARD,
-                board_entry.DATA_HOST: self._board_host,
-                board_entry.DATA_PORT: self._board_port,
-                board_entry.DATA_TOKEN: api.token,
-                board_entry.DATA_BOARD_ID: state.board_id or self._board_id,
-                board_entry.DATA_MAC: self._board_mac,
-                board_entry.DATA_NAME: name,
+                store.DATA_KIND: store.KIND_LIGHT_BOARD,
+                store.DATA_LAYOUT: store.LAYOUT,
+                store.DATA_BOARDS: {board_id: row},
             },
         )
 
@@ -200,31 +251,71 @@ class LightBoardFlowMixin:
     async def async_step_board_reauth(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        entry: ConfigEntry = self._get_reauth_entry()
+        """One board's reauth form. The board is the flow's ``board_id`` context (set by
+        the reauth queue), else the ``reauth_board`` the queue passed as the flow's data."""
+        entry = self._get_reauth_entry()
+        init_data = getattr(self, "init_data", None) or {}
+        board_id = str(
+            self.context.get("board_id") or init_data.get("reauth_board") or ""
+        )
+        row = store.board_row(entry, board_id) if board_id else None
+        if row is None:
+            return self.async_abort(reason="board_removed")
         errors: dict[str, str] = {}
         if user_input is not None:
-            self._board_host = entry.data[board_entry.DATA_HOST]
-            api = BoardApi(
-                async_get_clientsession(self.hass),
-                self._board_host,
-                port=entry.data.get(board_entry.DATA_PORT, DEFAULT_PORT),
-            )
-            result, error = await self._async_board_claim(api)
-            if result is not None:
-                return result
-            if error is None:
-                return self.async_update_reload_and_abort(
-                    entry, data_updates={board_entry.DATA_TOKEN: api.token}
+            # While Submit is under way the reauth queue leaves this form open, even when the
+            # board's token works again meanwhile (``ReauthQueue.recovered``): Core cannot
+            # close a flow from inside its own step.
+            self.context[board_entry.REAUTH_CLAIMING] = True
+            try:
+                self._board_host = row.get(store.ROW_HOST, "")
+                api = BoardApi(
+                    async_get_clientsession(self.hass),
+                    self._board_host,
+                    port=row.get(store.ROW_PORT, DEFAULT_PORT),
                 )
-            errors["base"] = error
+                result, error = await self._async_board_claim(api)
+                if result is not None:
+                    return result
+                if error is None:
+                    # Read again after the claim's ``await``: the board may have been deleted.
+                    row = store.board_row(entry, board_id)
+                    if row is None:
+                        return self.async_abort(reason="board_removed")
+                    row[store.ROW_TOKEN] = api.token
+                    self.hass.config_entries.async_update_entry(
+                        entry, data=store.with_board(entry.data, board_id, row)
+                    )
+                    # This board only: a reload would restart every board in the entry. Also
+                    # while the entry is loading, as a move is (``_async_follow_board``).
+                    await _async_restart(self.hass, entry, board_id)
+                    return self.async_abort(reason="reauth_successful")
+                errors["base"] = error
+            finally:
+                self.context[board_entry.REAUTH_CLAIMING] = False
         return self.async_show_form(
             step_id="board_reauth",
             errors=errors,
             description_placeholders={
-                "name": entry.title,
-                "host": entry.data.get(board_entry.DATA_HOST, ""),
+                "name": row.get(store.ROW_NAME) or board_id,
+                "host": row.get(store.ROW_HOST, ""),
             },
         )
+
+
+async def _async_restart(hass: Any, entry: Any, board_id: str, *, add: bool = False) -> None:
+    """Restart one board from a flow, after its change is written (``add``: start a board new
+    to the entry). Never raises for the board: ``entry`` has logged a failure at ERROR, naming
+    the board, and the change stays written for the board's next restart or the entry's next
+    load. So the flow ends as it would have, and the user is never shown an error for a change
+    that was saved (a claim's token above all). A cancellation goes on."""
+    try:
+        if add:
+            await board_entry.async_add_board(hass, entry, board_id)
+        else:
+            await board_entry.async_restart_board(hass, entry, board_id)
+    except Exception:  # noqa: BLE001 - logged by ``entry``
+        pass
 
 
 def _txt(txt: dict[str, Any], key: str) -> str:
@@ -245,54 +336,129 @@ def _instance_name(discovery_info: ZeroconfServiceInfo) -> str:
 
 
 class LightBoardOptionsFlow(OptionsFlow):
-    """Configure on a board entry: "Lights to control" (Light mode).
+    """Configure on the boards entry: one page, a "Lights to control" field for every board.
 
-    Saving a changed list reloads the entry, which builds a new Mirror with it. The entry has
-    no update listener (see ``entry``), so the flow schedules the reload itself, after it
-    has written the options: the reload may start running at once, and must read the new
-    list. A plain ``OptionsFlow``: Core's reloading variant would raise the board's oldest
-    Core above ``MIN_CORE_VERSION``. The options hold the Mode (``entry.OPT_MODE``) too, so
-    a save merges its key into them and never replaces the dict: Core writes the dict the
-    flow returns over the options, so both the update and the returned data carry the Mode.
+    Each field is labelled with its board's name as Home Assistant shows it (the device's,
+    the user's own if set, else the row's): the field's key is that label, which the
+    frontend shows when the strings have no text for a key (true from Core 2024.11 on). A board
+    whose Mode is not Light says so in its label; its list is kept and used once it is.
+    Saving restarts **only the boards whose list changed** (``entry.async_restart_board``),
+    each of which builds a new Mirror with it. The entry has no update listener (see
+    ``entry``), so the flow does the restarts itself, after it has written the options: a
+    restart reads the new list. A plain ``OptionsFlow``: Core's reloading variant would reload
+    every board. The entry is read by id: the flow's entry attribute is missing on Core below
+    2024.12. The options hold each board's Mode (``store.OPT_MODE``) too, so a save sets one
+    key of each changed board and never replaces the dict: Core writes the dict the flow
+    returns over the options, so the update and the returned data both carry every board's
+    Mode.
     """
+
+    def __init__(self) -> None:
+        # (field key, board id) of the page last shown, in the page's order.
+        self._fields: list[tuple[str, str]] = []
+
+    def _boards_entry(self) -> Any:
+        return self.hass.config_entries.async_get_entry(self.handler)
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        key = board_entry.OPT_MIRROR_LIGHTS
-        if user_input is not None:
-            ids = [eid for eid in user_input.get(key) or [] if isinstance(eid, str)]
-            changed = self.hass.config_entries.async_update_entry(
-                self.config_entry, options={**self.config_entry.options, key: ids}
-            )
-            # Only a changed list needs a new Mirror (``async_update_entry`` says so).
+        """Every board's "Lights to control" on one page."""
+        entry = self._boards_entry()
+        rows = store.board_rows(entry) if entry is not None else {}
+        key = store.OPT_MIRROR_LIGHTS
+        if user_input is not None and self._fields:
+            options = entry.options if entry is not None else {}
+            changed: list[str] = []
+            for field, board_id in self._fields:
+                # A board deleted while the page was open, or a field the form did not
+                # send: that board is left as it is.
+                if board_id not in rows or field not in user_input:
+                    continue
+                ids = [eid for eid in user_input[field] or [] if isinstance(eid, str)]
+                if ids != list(store.board_options(entry, board_id).get(key) or []):
+                    options = store.with_board_option(options, board_id, key, ids)
+                    changed.append(board_id)
             if changed:
-                self.hass.config_entries.async_schedule_reload(self.config_entry.entry_id)  # RELOAD
+                self.hass.config_entries.async_update_entry(entry, options=options)
+            # Only a changed list needs a new Mirror, and only that board's.
+            # One board's failed restart does not keep the others on their old list.
+            for board_id in changed:
+                await _async_restart(self.hass, entry, board_id)  # RELOAD
+            # Read after the restarts: whatever was written meanwhile (the Mode) stays.
             return self.async_create_entry(
-                title="", data={**self.config_entry.options, key: ids}
+                title="", data=copy.deepcopy(dict(entry.options)) if entry else {}
+            )
+        if not rows:
+            # No boards left (deleted while this was open): nothing to change.
+            return self.async_create_entry(
+                title="", data=copy.deepcopy(dict(entry.options)) if entry else {}
             )
 
-        current = self.config_entry.options.get(key)
-        # A saved id that Home Assistant no longer knows (no registry entry, no state) is
-        # named, so the user can remove it. Nothing is dropped here.
+        devices = dr.async_get(self.hass)
+        names = {bid: _shown_name(devices, entry.entry_id, bid, row) for bid, row in rows.items()}
+        counts: dict[str, int] = {}
+        for name in names.values():
+            counts[name] = counts.get(name, 0) + 1
+        # The field's key is its label, so no two may match, even when a board's own name
+        # reads like another's label ("Kitchen (abc123)").
+        used: set[str] = set()
+        runtime = getattr(entry, "runtime_data", None)
         registry = er.async_get(self.hass)
-        unknown = [
-            eid for eid in current or []
-            if isinstance(eid, str) and registry.async_get(eid) is None
-            and self.hass.states.get(eid) is None
-        ]
+        self._fields = []
+        schema: dict[Any, Any] = {}
+        unknown_lines: list[str] = []
+        for board_id in sorted(names, key=lambda bid: (names[bid].lower(), bid)):
+            name = names[board_id]
+            # Two boards of one name are told apart by their id.
+            label = f"{name} ({board_id})" if counts[name] > 1 else name
+            if _role_of(runtime, board_id) not in (None, "mirror"):
+                label = f"{label} (not in Light mode)"
+            while label in used:
+                label = f"{label} ({board_id})"
+            used.add(label)
+            current = list(store.board_options(entry, board_id).get(key) or [])
+            self._fields.append((label, board_id))
+            schema[vol.Optional(label, default=current)] = EntitySelector(
+                EntitySelectorConfig(domain="light", multiple=True)
+            )
+            # A saved id that Home Assistant no longer knows (no registry entry, no state) is
+            # named, so the user can remove it. Nothing is dropped here.
+            unknown = [
+                eid for eid in current
+                if isinstance(eid, str) and registry.async_get(eid) is None
+                and self.hass.states.get(eid) is None
+            ]
+            if unknown:
+                unknown_lines.append(f"{label}: {', '.join(unknown)}")
         note = (
-            "Home Assistant no longer knows these saved lights. Remove them from the "
-            f"list if they are gone for good: {', '.join(unknown)}."
-            if unknown else ""
-        )
-        schema = vol.Schema(
-            {
-                vol.Optional(key, default=list(current or [])): EntitySelector(
-                    EntitySelectorConfig(domain="light", multiple=True)
-                )
-            }
+            "\n\nHome Assistant no longer knows these saved lights. Remove them from the list "
+            "if they are gone for good. " + "; ".join(unknown_lines) + "."
+            if unknown_lines else ""
         )
         return self.async_show_form(
-            step_id="init", data_schema=schema, description_placeholders={"unknown_lights": note}
+            step_id="init",
+            data_schema=vol.Schema(schema),
+            description_placeholders={"unknown_lights": note},
         )
+
+
+def _shown_name(
+    devices: dr.DeviceRegistry, entry_id: str, board_id: str, row: dict[str, Any]
+) -> str:
+    """The board's name as its device page shows it: the user's name for the device, else the
+    device's own, else the row's, else the id."""
+    device = find_board_device(devices, store.device_identifier(board_id), entry_id)
+    return (
+        (device.name_by_user or device.name if device is not None else None)
+        or row.get(store.ROW_NAME)
+        or board_id
+    )
+
+
+def _role_of(runtime: Any, board_id: str) -> str | None:
+    """The board's live role (``mirror`` is Light mode), or ``None`` when it is not known yet."""
+    boards = getattr(runtime, "boards", None)
+    board = boards.get(board_id) if isinstance(boards, dict) else None
+    data = getattr(getattr(board, "coordinator", None), "data", None)
+    return getattr(data, "role", None)

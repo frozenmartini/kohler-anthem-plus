@@ -178,14 +178,14 @@ class Shortcut:
 
     @property
     def mode(self) -> str:
-        """``switch`` or ``button``: the entry's stored mode (``entry.board_mode``)."""
+        """``switch`` or ``button``: this board's stored mode (``entry.board_mode``)."""
         from .entry import board_mode  # noqa: PLC0415 - ``entry`` imports this module
 
-        return board_mode(self._entry)
+        return board_mode(self._entry, self._coordinator.board_id)
 
     # -- Start and stop ------------------------------------------------------- #
     async def async_start(self) -> None:
-        """Hear every automation run that starts, for the entry's life."""
+        """Hear every automation run that starts, for the board's life."""
         from homeassistant.components.automation import (  # noqa: PLC0415
             EVENT_AUTOMATION_TRIGGERED,
         )
@@ -204,7 +204,7 @@ class Shortcut:
             )
 
     def async_stop(self) -> None:
-        """At unload (``entry.async_on_unload``): close the press, stop listening and end
+        """When the board stops or unloads: close the press, stop listening and end
         the work in flight. The automations' runs carry on. Idempotent."""
         self._closed = True
         if self._press is not None:
@@ -224,6 +224,12 @@ class Shortcut:
     def detach_button(self) -> None:
         """The Button entity is gone: a tap presses nothing."""
         self._button_id = None
+
+    @property
+    def button_id(self) -> str | None:
+        """The attached Button's entity id, else ``None``. A restart of the board carries
+        it to the new Shortcut, because the entity is kept and not added again."""
+        return self._button_id
 
     # -- From the coordinator ------------------------------------------------- #
     def on_state(self, state: BoardState) -> None:
@@ -646,7 +652,8 @@ class Shortcut:
         store the mode, and let the Button and the Switch re-read it. Never raises for
         the board: the mode is stored anyway."""
         from .api import BoardApiError  # noqa: PLC0415
-        from .entry import MODE_BUTTON, MODE_SWITCH, OPT_MODE  # noqa: PLC0415
+        from .entry import MODE_BUTTON, MODE_SWITCH  # noqa: PLC0415
+        from .store import OPT_MODE, with_board_option  # noqa: PLC0415
 
         if mode not in (MODE_BUTTON, MODE_SWITCH) or mode == self.mode:
             return
@@ -656,8 +663,12 @@ class Shortcut:
         if press is not None:
             press.ending = True
         # Stored before the release is awaited: a tap during it already sees the new mode.
+        # Only this board's key, in a copied nested dict; one update, no reload.
         self.hass.config_entries.async_update_entry(
-            self._entry, options={**self._entry.options, OPT_MODE: mode}
+            self._entry,
+            options=with_board_option(
+                self._entry.options, self._coordinator.board_id, OPT_MODE, mode
+            ),
         )
         state = self._coordinator.data
         if state is not None and state.held is True and not releasing:

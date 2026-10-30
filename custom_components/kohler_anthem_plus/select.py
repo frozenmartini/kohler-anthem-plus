@@ -137,7 +137,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the favourite selector when the account has a valve."""
-    # A Zigbee board is its own entry: none of the account's entities below.
+    # A Zigbee board lives in the shared boards entry: none of the account's entities below.
     if board_entry.is_board_entry(entry):
         await board_select.async_setup_entry(hass, entry, async_add_entities)
         return

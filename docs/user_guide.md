@@ -663,10 +663,68 @@ move files you want to keep first.
 > but the files this integration wrote; if anything else is in there, or the delete cannot
 > finish, the card says so and nothing of yours is touched.
 
+### Zigbee boards: Adding and removing a board
+
+Every Zigbee board is set up from the network, never typed in: switch the board on while it is on
+your Wi-Fi and Home Assistant lists it as discovered under **Settings → Devices & Services**,
+under its own name. All boards sit together in one entry called **Zigbee Anthema boards**, and each
+board is its own device inside it, so the integration card shows the entry once however many boards
+you have.
+
+**Adding a board.** Choose the discovered board and press **Submit**. Submit makes the board
+yours: from then on only this Home Assistant can change it. A board accepts this for 10 minutes
+after it is powered up, or after a short press of its button. If Home Assistant says the window is
+closed, press the board's button once and press Submit again. The first board you add creates the
+**Zigbee Anthema boards** entry and ends with Home Assistant's usual Success window, where you can
+pick an area. Every later board is added to that same entry and ends with the message "*the board's
+name* was added to Zigbee Anthema boards." That message has no area question, so set the area of a
+second or later board on its device page.
+
+If a board you already added comes back on a new address (a new router, say), Home Assistant
+follows it by itself and restarts that board only. You do nothing.
+
+**Removing a board.** Open the board's device page and choose **Delete** from its menu. Home Assistant
+tells the board to give up its claim, so you can add it again later without touching it, and then
+removes the board's device, entities, Mode and Lights to control. The other boards are not touched
+and keep running. If the board is switched off, or cannot be reached, it is removed anyway, and the
+log says to hold the board's button for 10 seconds before adding it again. Deleting the **last**
+board removes the empty **Zigbee Anthema boards** entry as well; the next board you add makes a new
+one. Deleting the whole entry from the integration card releases every board in it the same way.
+
+**Pausing a board.** To stop one board doing anything while keeping it set up, set its **Mode** to
+**None**: its tile then neither follows nor controls your lights, and no tap presses its Button. Its
+claim and its Lights to control are kept, so picking Light, Button or Switch again carries on as
+before. Disabling the board's device or its entities does not stop the board. Disable and Reload
+on the **Zigbee Anthema boards** entry act on every board at once, and so does enabling or disabling
+any board entity, because Home Assistant reloads the whole entry for it: every board restarts.
+
+**When a board stops accepting Home Assistant.** This happens when the board's claim was cleared
+(the 10-second button hold) or when it was claimed by another Home Assistant. Home Assistant
+then asks you to reconnect it: a card in **Settings → System → Repairs** titled with the entry,
+**Zigbee Anthema boards**, and a form that names the board. Hold the board's button for 10 seconds,
+until its light flashes rapidly (red on newer boards), then press **Submit**. That clears only the
+board's claim; its Wi-Fi, Zigbee pairing and settings stay as they are. When several boards need
+this, you get their forms one after another: about a second after you finish one, the next opens,
+and a form you close without finishing comes back within about a minute. Only the board you are
+reconnecting restarts.
+
+Three small limits to know about:
+
+* The Repairs card names the entry, not the board. The form that opens from it names the board.
+* If a board is deleted while the **Configure** window is open, its list is ignored when you press
+  **Submit**; the other boards' lists are saved.
+* If you set boards up with an earlier version, each had an entry of its own, and the first start
+  after updating moves them all into **Zigbee Anthema boards** without re-adding or re-claiming
+  anything (entities, history, Mode and Lights to control stay). A board whose entry you had turned off
+  before updating keeps its entities turned off afterwards: turn them on from the entities list. And if
+  the oldest of those entries was the one turned off, the combined entry stays off, so turn
+  **Zigbee Anthema boards** on from the integration card.
+
 ### Zigbee boards: Mode
 
 A **Zigbee Anthema board** joins the controller's Zigbee network as a light in one of its
-light groups, and is its own device in Home Assistant. Its **Mode**, on the board's device page,
+light groups, and is its own device in Home Assistant, inside the one **Zigbee Anthema boards**
+entry (*Zigbee boards: Adding and removing a board*). Its **Mode**, on the board's device page,
 says what that group's tile on the Anthem+ touchscreen does:
 
 | Mode | The tile |
@@ -689,11 +747,14 @@ offers None, Light and Switch.
 In **Light** mode the board keeps its light group and your real lights in step: what the
 touchscreen does to the group, Home Assistant does to the lights, and when the lights change some
 other way — a wall switch, a scene, an automation — the touchscreen follows. Pick the lights under
-the board's **Configure → Lights to control**; saving reloads the board. Nothing happens in either
+**Configure** on the **Zigbee Anthema boards** entry: it shows every board's **Lights to control**
+on one page, each list under its board's name (a board whose Mode is not Light says so, and keeps
+its list for when it is). Saving restarts only the boards whose list changed; the others keep
+running. Nothing happens in either
 direction while the Mode is not Light, or while the list is empty. A light that goes unavailable (a
 wall switch that cuts its power) counts as off. After a Home Assistant restart the board waits for
 lights that have not loaded yet, so the touchscreen does not flicker off and on; a saved light that
-Home Assistant no longer knows is named in **Configure** so you can remove it.
+Home Assistant no longer knows is named in **Configure**, after its board's name, so you can remove it.
 
 ### Zigbee boards: Button
 
@@ -858,8 +919,11 @@ the Konnect app and they follow.
 
 The Kohler account has no Configure dialog — every setting that can change after setup is an
 entity on the device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), where automations
-and dashboards can reach it too. A Zigbee board's entry has one, for its Light mode (see
-*Zigbee boards: Light*).
+and dashboards can reach it too. The **Zigbee Anthema boards** entry has one, for each board's Light
+mode: every board's **Lights to control** on one page (see *Zigbee boards: Light*).
+
+Zigbee boards are not added here. Each one appears by itself as a discovered device, and is removed
+with **Delete** on its device page (see *Zigbee boards: Adding and removing a board*).
 
 ### Diagnostics
 
@@ -869,6 +933,8 @@ detected, what each device is reporting, configured limits — with credentials 
 identity redacted. Kohler's device ids stay in: they name every Konnect product (a valve, a
 controller, a faucet, a toilet) and label every cloud message with the device it is about,
 which is how the report tells one valve from another; they open nothing on their own.
+For Zigbee boards, the integration card's report holds every board, and a board's own device page
+reports only that board. The board's token is redacted in both.
 If you're on hardware other than a K-28212,
 attaching that file to an issue is the single most useful thing you can send.
 

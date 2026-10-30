@@ -28,6 +28,7 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -42,7 +43,10 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    async_add_entities([BoardShortcutSwitch(entry.runtime_data)])
+    def add(coordinator: BoardCoordinator) -> None:
+        async_add_entities([BoardShortcutSwitch(coordinator)])
+
+    entry.runtime_data.async_register_platform(Platform.SWITCH, add)
 
 
 class BoardShortcutSwitch(BoardEntity, SwitchEntity):
@@ -57,7 +61,8 @@ class BoardShortcutSwitch(BoardEntity, SwitchEntity):
     def available(self) -> bool:
         # Read from the current state and the entry's mode, so a role or mode change shows
         # at once.
-        if board_mode(self.coordinator.config_entry) != MODE_SWITCH:  # GUARD:mode
+        entry, board_id = self.coordinator.config_entry, self.coordinator.board_id
+        if board_mode(entry, board_id) != MODE_SWITCH:  # GUARD:mode
             return False
         return super().available and self.board.role == "shortcut"  # GUARD:role
 

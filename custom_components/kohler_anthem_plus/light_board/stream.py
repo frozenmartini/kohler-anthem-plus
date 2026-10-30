@@ -137,7 +137,7 @@ class BoardStream:
 
     def _notify(self, callback: Callable[[Any], None], value: Any) -> None:
         """A fault in what the entry does with a state must not end the stream: nothing
-        would restart it until the entry reloads."""
+        would restart it until the board restarts."""
         try:
             callback(value)
         except Exception:  # noqa: BLE001

@@ -47,7 +47,7 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up valve diagnostics, and controller outlets where they are the only source."""
-    # A Zigbee board is its own entry: none of the account's entities below.
+    # A Zigbee board lives in the shared boards entry: none of the account's entities below.
     if board_entry.is_board_entry(entry):
         await board_binary_sensor.async_setup_entry(hass, entry, async_add_entities)
         return

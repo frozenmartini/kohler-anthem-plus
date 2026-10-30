@@ -1,7 +1,8 @@
 """Zigbee Anthema boards: found on the network, claimed, and followed.
 
 A board is an M5Stack NanoC6 that joins the Anthem Plus hub's Zigbee network as a fake
-bulb. Each board is its own config entry in this domain, found by zeroconf
+bulb. All boards sit in one config entry of this domain, "Zigbee Anthema boards", one row
+per board, and each board is its own device. A board is found by zeroconf
 (``_zigbee-anthema._tcp``), locked to this Home Assistant with a one-time claim, and kept
 live over its event stream. HA connects to the board, never the other way round.
 

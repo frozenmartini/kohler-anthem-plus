@@ -9,11 +9,16 @@ Commands return once the board has acted, and the state they led to arrives on t
 stream, so no entity sets its own state after a command.
 
 **A refused token** (``unauthorized``), or a board that is no longer claimed
-(``claim_required``), starts Home Assistant's reauth flow for the entry: "hold the
-board's button for 10 s, then Submit". No Repairs issue: the fix is a form, not a
-reconnect. A refused token is still reauth, never an issue; the one Repairs issue a board
+(``claim_required``), asks the entry's reauth queue (``entry.ReauthQueue``) for this board's
+form: "hold the board's button for 10 s, then Submit". The queue opens one board's form at a
+time, and lets the board go at its next good state. No Repairs issue: the fix is a form, not
+a reconnect. A refused token is still reauth, never an issue; the one Repairs issue a board
 has, "the hub isn't following this board", is a different thing and lives in
 ``following.py``.
+
+Every board of the one "Zigbee Anthema boards" entry has its own coordinator, built once per
+entry load and kept across the board's restarts (``entry.async_restart_board``): a restart
+rereads the board's row (``read_row``) and gives it a new client and stream (``set_api``).
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from ..const import DOMAIN
+from . import store
 from .api import BoardApi, BoardApiError
 from .state import BoardState
 from .stream import BoardStream
@@ -85,7 +91,8 @@ def hub_device_id(hass: HomeAssistant) -> str | None:
 
     Only when exactly one controller is loaded, across every Kohler account entry: which
     controller a board belongs to is a later step's question, and with one hub there is
-    none. A board set up before its account has loaded gets no link until a reload.
+    none. A board set up before its account has loaded gets no link until its entities are
+    made again (the next start of Home Assistant).
     """
     found = one_controller(hass)
     if found is None:
@@ -103,25 +110,41 @@ def hub_device_id(hass: HomeAssistant) -> str | None:
         return None
 
 
+def find_board_device(
+    registry: dr.DeviceRegistry, identifier: tuple[str, str], entry_id: str
+) -> dr.DeviceEntry | None:
+    """A board's device, by its identifier. Within this entry where Core has that lookup (the
+    plain one is deprecated there, with a warning in the log); the plain one on older Cores.
+    Read by the coordinator and by the options flow's labels."""
+    by_id = getattr(registry, "async_get_device_by_identifier", None)
+    if by_id is not None:
+        return by_id(identifier, entry_id)
+    return registry.async_get_device(identifiers={identifier})
+
+
 class BoardCoordinator(DataUpdateCoordinator[BoardState]):
     """``data`` is ``None`` until the first state arrives."""
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, api: BoardApi) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, board_id: str, api: BoardApi
+    ) -> None:
+        # Built once per board per entry load, never on a restart: with ``config_entry``
+        # set, Core adds this coordinator's shutdown to the entry's unload each time.
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"Zigbee board {entry.title}",
+            name=f"Zigbee board {board_id}",
             update_interval=None,
         )
-        self.api = api
         self._entry = entry
-        # The keys are ``entry.DATA_*``, read by name here: ``entry`` imports this module.
-        self.board_id = str(entry.data.get("board_id", ""))
-        self.host = str(entry.data.get("host", ""))
-        self.mac = str(entry.data.get("mac", ""))
-        self.board_name = str(entry.data.get("name") or entry.title)
-        self.device_identifier = (DOMAIN, f"board_{self.board_id}")
+        self.board_id = str(board_id)
+        self.device_identifier = store.device_identifier(self.board_id)
+        self.host = ""
+        self.mac = ""
+        self.board_name = self.board_id
+        self.read_row()
+        self.api = api
         self.stream = BoardStream(api, self._on_state, self._on_lost, name=self.board_name)
         # Set at unload: a loss that lands afterwards must not start a reauth for an
         # entry that is gone.
@@ -135,10 +158,34 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
         # Set by ``entry`` too: the Button's judge (and the Mode's store). It hears every
         # state and every loss from here, after the entities have the state.
         self.shortcut: Shortcut | None = None
+        # The board's Button entity, written by the entity itself when it is added and
+        # removed, also while a restart has no Shortcut: each new Shortcut is attached to it.
+        self.button_id: str | None = None
+
+    @callback
+    def read_row(self) -> None:
+        """Take the board's name, host and MAC from its row. The name falls back to the
+        board id, never to the entry's title (that names every board)."""
+        row = store.board_row(self._entry, self.board_id) or {}
+        self.host = str(row.get(store.ROW_HOST) or "")
+        self.mac = str(row.get(store.ROW_MAC) or "")
+        self.board_name = str(row.get(store.ROW_NAME) or self.board_id)
+        self.name = f"Zigbee board {self.board_name}"
+
+    @callback
+    def set_api(self, api: BoardApi) -> None:
+        """A restart: a new client and a new stream from it. The entry cancels the old
+        stream's task and starts the new one."""
+        self.api = api
+        self.stream = BoardStream(api, self._on_state, self._on_lost, name=self.board_name)
 
     @callback
     def async_close(self) -> None:
         self._closed = True
+
+    def _reauth_queue(self) -> Any:
+        """The entry's reauth queue, or ``None`` before the runtime exists or after."""
+        return getattr(getattr(self._entry, "runtime_data", None), "reauth", None)
 
     async def _async_update_data(self) -> BoardState:
         """Only reached by a manual refresh (``homeassistant.update_entity``): the state
@@ -153,6 +200,11 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
     @callback
     def _on_state(self, raw: dict[str, Any]) -> None:
         state = BoardState(raw)
+        # A good state: the token works, so the board needs no form, and a form of its
+        # that is open closes, so the next board's can open.
+        queue = self._reauth_queue()
+        if queue is not None:
+            queue.recovered(self.board_id)
         self._sync_version(state.fw)
         self.async_set_updated_data(state)
         # After the entities: the Mirror decides at once, never raises, and leaves its
@@ -179,20 +231,29 @@ class BoardCoordinator(DataUpdateCoordinator[BoardState]):
             # A press seen after a reconnect is not a tap: the judge seeds again.
             self.shortcut.on_lost()
         if err.code in _TOKEN_REFUSED and not self._closed:
-            # Core starts at most one reauth flow per entry; a second call while one is
-            # open does nothing.
-            self._entry.async_start_reauth(self.hass)
+            # Core opens at most one reauth form per entry and drops a second start: the
+            # queue opens this board's form when no other is open.
+            queue = self._reauth_queue()
+            if queue is not None:
+                queue.request(self.board_id)
 
     @callback
     def _sync_version(self, version: str | None) -> None:
-        """The device card shows the firmware the board reports."""
+        """The device card shows the firmware the board reports: this board's device only,
+        found by its identifier. The entry holds every board's device."""
         if version is None:
             return
+        device = self.board_device()
+        if device is not None and device.sw_version != version:
+            dr.async_get(self.hass).async_update_device(device.id, sw_version=version)
+
+    @callback
+    def board_device(self) -> dr.DeviceEntry | None:
+        """This board's device, by its identifier: the entry holds every board's device.
+        Also read by ``entry`` when the board moves."""
         registry = dr.async_get(self.hass)
-        # By entry, not by identifier: an entry has the one device.
-        for device in dr.async_entries_for_config_entry(registry, self._entry.entry_id):
-            if device.sw_version != version:
-                registry.async_update_device(device.id, sw_version=version)
+        device = find_board_device(registry, self.device_identifier, self._entry.entry_id)  # FW:device
+        return device
 
     # ------------------------------------------------------------------ #
     # Commands

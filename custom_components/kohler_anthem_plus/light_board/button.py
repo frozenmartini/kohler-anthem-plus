@@ -25,7 +25,7 @@ from homeassistant.components.button import (
     ButtonEntityDescription,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -84,12 +84,14 @@ BUTTONS = (
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    coordinator: BoardCoordinator = entry.runtime_data
-    async_add_entities(BoardButton(coordinator, d) for d in BUTTONS)
-    # Button mode needs the "Button pressed" trigger without a Labs flag (Core 2026.7); on
-    # an older Core the board has no Button entity at all, and the Mode offers no Button.
-    if button_supported():
-        async_add_entities([BoardShortcutButton(coordinator)])
+    def add(coordinator: BoardCoordinator) -> None:
+        async_add_entities(BoardButton(coordinator, d) for d in BUTTONS)
+        # Button mode needs the "Button pressed" trigger without a Labs flag (Core 2026.7); on
+        # an older Core the board has no Button entity at all, and the Mode offers no Button.
+        if button_supported():
+            async_add_entities([BoardShortcutButton(coordinator)])
+
+    entry.runtime_data.async_register_platform(Platform.BUTTON, add)
 
 
 class BoardButton(BoardEntity, ButtonEntity):
@@ -127,7 +129,8 @@ class BoardShortcutButton(BoardEntity, ButtonEntity):
     def available(self) -> bool:
         # Read from the current state and the entry's mode, so a role or mode change shows
         # at once.
-        if board_mode(self.coordinator.config_entry) != MODE_BUTTON:  # GUARD:mode
+        entry, board_id = self.coordinator.config_entry, self.coordinator.board_id
+        if board_mode(entry, board_id) != MODE_BUTTON:  # GUARD:mode
             return False
         return super().available and self.board.role == "shortcut"
 
@@ -161,11 +164,15 @@ class BoardShortcutButton(BoardEntity, ButtonEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        # On the coordinator first, also while a restart has no Shortcut: the restart
+        # attaches its new Shortcut to whatever is here then (a rename re-adds the entity).
+        self.coordinator.button_id = self.entity_id
         shortcut = self.coordinator.shortcut
         if shortcut is not None:
             shortcut.attach_button(self.entity_id)
 
     async def async_will_remove_from_hass(self) -> None:
+        self.coordinator.button_id = None
         shortcut = self.coordinator.shortcut
         if shortcut is not None:
             shortcut.detach_button()

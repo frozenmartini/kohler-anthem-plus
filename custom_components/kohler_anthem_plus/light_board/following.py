@@ -88,7 +88,7 @@ OWN_BY = ("api", "ha", "self")
 
 
 class HubFollowing:
-    """One board entry's watch. Built by ``entry`` after the Mirror, closed with the entry."""
+    """One board's watch. Built by ``entry`` after the Mirror, closed when the board stops."""
 
     def __init__(
         self, hass: HomeAssistant, coordinator: BoardCoordinator, entry: ConfigEntry
@@ -133,7 +133,7 @@ class HubFollowing:
 
     @callback
     def async_stop(self) -> None:
-        """At unload: no timer, listener or card outlives the board entry."""
+        """When the board stops: no timer, listener or card outlives the board's runtime."""
         self._closed = True
         self._close()
         if self._unsub_board is not None:
