@@ -6,9 +6,9 @@ date offset is ignored (`docs/gcs/api.md`, measured 2026-10-30). The controller'
 `hub-usage`, the valve's is `gcs-usage`; the two replies differ only in the name of the list.
 
 So "how much water did that shower use" is answered by reading the day totals after it and
-taking the rise since the totals read before it. `fold` does that, and it is the reason the
-per-shower read and the daily read can share one set of saved totals without ever counting a
-shower twice: whichever reads first takes the rise, and the other finds nothing left.
+taking the rise since the totals read before it. `fold` does that against one set of saved
+totals, so the same totals read twice add nothing the second time. Each switch keeps its own
+set (`water_usage.py`), so the per-shower and the daily counts never take from each other.
 
 `water_usage.py` drives this from Home Assistant; everything here is plain data in and out.
 """

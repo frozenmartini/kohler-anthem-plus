@@ -700,9 +700,9 @@ class _WaterUsageSwitch(SwitchEntity):
     """One of a device's two "Water usage" switches. Off by default; see `water_usage.py`.
 
     **Water usage** reads this device's usage history 2 min 30 s after each shower ends;
-    **Water usage daily** reads it at 00:05 UTC for the day that just closed. Either one on
-    writes the device's water and shower time into Home Assistant's statistics, and the first
-    one on adds the water to the Energy dashboard. Both off: no request is made.
+    **Water usage daily** reads it at 00:05 UTC for the day that just closed. Each one writes
+    the device's water and shower time into its own two statistics, and adds its water to the
+    Energy dashboard when turned on. Both off: no request is made.
 
     The state lives in the entry's options (`CONF_WATER_USAGE`), reload-ignored, so a toggle
     takes effect at once and survives a restart.
@@ -745,8 +745,8 @@ class _WaterUsageSwitch(SwitchEntity):
         )
         return {
             "reads": reads,
-            "water_statistic": device.water.statistic_id,
-            "shower_time_statistic": device.time.statistic_id,
+            "water_statistic": device.tracks[self._which].water.statistic_id,
+            "shower_time_statistic": device.tracks[self._which].time.statistic_id,
             "unit": usage.unit,
         }
 
