@@ -1,0 +1,136 @@
+"""Water usage from Kohler's usage history — the arithmetic, with no Home Assistant in it.
+
+Kohler keeps one usage total per device per **UTC day**: litres (`volume`) and seconds of
+water (`onDuration`). Nothing finer exists — `Interval=Hour` is refused, and a time zone or a
+date offset is ignored (`docs/gcs/api.md`, measured 2026-10-30). The controller's history is
+`hub-usage`, the valve's is `gcs-usage`; the two replies differ only in the name of the list.
+
+So "how much water did that shower use" is answered by reading the day totals after it and
+taking the rise since the totals read before it. `fold` does that, and it is the reason the
+per-shower read and the daily read can share one set of saved totals without ever counting a
+shower twice: whichever reads first takes the rise, and the other finds nothing left.
+
+`water_usage.py` drives this from Home Assistant; everything here is plain data in and out.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any
+
+#: The reply's list, by device kind. Everything else in the two replies has the same shape.
+USAGE_LIST_KEYS = {
+    "hub": "anthemHubUsageDataDetailsList",
+    "valve": "gcsUsageDataDetailsList",
+}
+
+#: US gallons per litre — the factor the Konnect app converts with for a "Standard" account.
+GALLONS_PER_LITRE = 0.264172
+
+#: Saved day totals older than the newest this many are dropped: a read only ever asks for
+#: yesterday and today, so a week is history nothing will compare against again.
+KEEP_DAYS = 7
+
+
+def usage_window(today: date) -> tuple[str, str]:
+    """`FromDate`, `ToDate` for a read: yesterday and today, UTC.
+
+    Yesterday, because a shower that crossed UTC midnight is filed under the day it ended and
+    the daily read at 00:05 UTC is for the day that just closed. Not tomorrow: `gcs-usage`
+    refuses a `ToDate` after today's UTC date with a 400 (`hub-usage` accepts it).
+    """
+    return (today - timedelta(days=1)).isoformat(), today.isoformat()
+
+
+def parse_usage(payload: Any, kind: str) -> dict[str, tuple[float, float]] | None:
+    """`{"2026-10-30": (litres, seconds), …}` from a usage reply.
+
+    None when the reply has no list at all — a reply that cannot be read, which must not be
+    taken for "no water". An empty list is a real answer, `{}`: no water on either day. A row
+    whose numbers or date are missing or malformed is skipped; a row with only a volume counts
+    its time as 0.
+    """
+    rows = payload.get(USAGE_LIST_KEYS[kind]) if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return None
+    totals: dict[str, tuple[float, float]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        day, volume, seconds = row.get("intervalKey"), row.get("volume"), row.get("onDuration")
+        if not isinstance(day, str) or not _number(volume) or volume < 0:
+            continue
+        # Only a real date: `fold` compares days as ISO strings and `day_end_hour` parses
+        # them, so one malformed key would fail every later daily read at the same row.
+        try:
+            day = date.fromisoformat(day[:10]).isoformat()
+        except ValueError:
+            continue
+        totals[day] = (float(volume), float(seconds) if _number(seconds) and seconds >= 0 else 0.0)
+    return totals
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def fold(saved: dict[str, float], totals: dict[str, float]) -> tuple[dict[str, float], dict[str, float]]:
+    """The rise per day since `saved`, and the totals to save next.
+
+    A day already saved counts its rise. A day newer than every saved day counts in full: it
+    began after the last read. A day older than that and never seen counts nothing — that is
+    history from before the totals were taken, not a shower that was missed. Saved totals
+    never go down, so a correction downwards by Kohler cannot be counted twice on the way back
+    up. Only days that rose appear in the first result.
+    """
+    latest = max(saved) if saved else None
+    added: dict[str, float] = {}
+    new = dict(saved)
+    for day, amount in totals.items():
+        if day in saved:
+            base = saved[day]
+        elif latest is None or day > latest:
+            base = 0.0
+        else:
+            new[day] = amount
+            continue
+        if amount > base:
+            added[day] = amount - base
+        new[day] = max(base, amount)
+    for day in sorted(new)[:-KEEP_DAYS]:
+        del new[day]
+    return added, new
+
+
+def hour_start(moment: datetime) -> datetime:
+    """The top of the UTC hour `moment` falls in. Statistics rows start on the hour."""
+    return moment.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def day_end_hour(day: str) -> datetime:
+    """23:00 UTC on `day`: where the daily read puts a closed day's litres."""
+    return datetime.combine(date.fromisoformat(day), time(23), tzinfo=timezone.utc)
+
+
+def next_row(last: dict[str, Any] | None, hour: datetime, amount: float) -> dict[str, Any]:
+    """The statistics row that adds `amount` at `hour`, given the newest row there is.
+
+    The same hour again (two showers in one hour) rewrites that hour with both: an import for
+    an hour that has a row overwrites it. A row newer than `hour` cannot be written behind, so
+    the amount goes into that row instead.
+    """
+    if last is None:
+        return {"start": hour, "state": amount, "sum": amount}
+    if last["start"] >= hour:
+        return {"start": last["start"], "state": last["state"] + amount, "sum": last["sum"] + amount}
+    return {"start": hour, "state": amount, "sum": last["sum"] + amount}
+
+
+def statistic_slug(device_id: str) -> str:
+    """A device id as a statistic id may carry it: lowercase `[a-z0-9_]`.
+
+    `gcs-sious0103D` → `gcs_sious0103d`. Two device ids that differ only in case or
+    punctuation would collide; Kohler's do not.
+    """
+    return re.sub(r"[^a-z0-9_]", "_", device_id.lower())

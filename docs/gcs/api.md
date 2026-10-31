@@ -297,7 +297,7 @@ Probed live 2026-08-12 against a HUB-attached GCS. Base `/devices/api/v1/device-
 | **Live valve state** | `gcs-state/{deviceId}` | ✅ the useful one — see below |
 | **Presets / experiences** | `gcs-preset/{deviceId}` | ✅ `gcsPresetExperienceDetails[]` |
 | Device configuration | `gcs-configuration/{deviceId}` | ⚠️ exists, mostly **null** here — see below |
-| Water usage history | `gcs-usage/{deviceId}?FromDate=&ToDate=&Interval=` | ✅ contract recovered 2026-09-10/11 by kedube; confirmed on this install 2026-10-27 — see below |
+| Water usage history | `gcs-usage/{deviceId}?FromDate=&ToDate=&Interval=` | ✅ contract recovered 2026-09-10/11 by kedube; confirmed on this install 2026-10-27; read by the opt-in "Water usage" switches — see below |
 
 Returning **404**, so they do not exist under these names: `gcs-outlet-config`,
 `gcs-outletconfig`, `gcs-outlet-configuration`, `gcs-valve-config`,
@@ -354,8 +354,15 @@ reads it. Nothing needs to change; the open question is closed.
 ### `gcs-usage` — per-period water usage, the series behind the app's chart
 
 **Finding by Katherine Dubé (kedube), 2026-09-10/11, submitted in PR #7.** The PR was not
-merged — this integration deliberately does not implement water usage (a chart, not a control)
-— but the protocol finding is hers and is recorded here so nobody has to recover it again. The
+merged — the integration did not implement water usage then — but the protocol finding is hers
+and is recorded here so nobody has to recover it again.
+
+**The integration reads it only behind the opt-in "Water usage" switches** (added 2026-10-30,
+off by default): the valve's switches read `gcs-usage`, the controller's read
+[`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-controller), each with `FromDate` =
+yesterday and `ToDate` = today (UTC) and `Interval=Day` — 2 min 30 s after a shower ends, or at
+00:05 UTC, or both. With the switches off no usage call is ever made. See the user guide's
+*Water usage* section and `water_usage.py`. The
 interval table below comes from her two K-28210 valves, GCS-only, with no controller. The call
 was **confirmed on the reference (HUB-attached) install on 2026-10-27**, using the valve's own
 device id. See [Confirmed on a HUB-attached install](#confirmed-on-a-hub-attached-install-2026-10-27).
@@ -371,7 +378,7 @@ GET /devices/api/{version}/device-management/gcs-usage/{deviceId}
 ```
 
 Three `@Query` parameters, no headers beyond the usual bearer token and subscription key, and
-no body. `hub-usage` and `numi-usage` declare the same three (untested). `Interval` is not
+no body. `hub-usage` and `numi-usage` declare the same three (`hub-usage` confirmed live, 2026-10-27). `Interval` is not
 case-sensitive: her probes sent `DAY`/`MONTH`, the app sends `Day`/`Month`, and both return
 200.
 
@@ -381,6 +388,7 @@ case-sensitive: her probes sent `DAY`/`MONTH`, the app sends `Day`/`Month`, and 
 | `DAY` | ✅ 200 — one entry per day, 15 buckets over 14 days |
 | `WEEK` | ❌ 400 at 400, 90 **and 28** days (four buckets) — so not a row cap, the interval is simply refused |
 | `YEAR` | ❌ 400 |
+| `HOUR` | ❌ 400 (`hub-usage`, this install, 2026-10-30) |
 | bare call (control) | ❌ 400 |
 
 All three date formats tried were accepted and returned identical payloads: `yyyy-MM-dd`,
@@ -388,7 +396,9 @@ ISO-8601 with `Z`, `MM-dd-yyyy`.
 
 **A 400 from this endpoint means "something about the request was wrong", never "this
 feature does not exist"** — the same uniform error covers a wrong parameter case, an
-unsupported interval, and no parameters at all.
+unsupported interval, and no parameters at all. On this install it also covers a `ToDate`
+after the current UTC day: `ToDate=2026-10-31` sent at 23:54 UTC on 10-30 returned 400, and
+the same call ending 10-30 returned 200. `hub-usage` accepted the later date.
 
 Response — `AnthemWaterUsageModel`, from its Gson `@SerializedName` annotations: `deviceId`
 and `interval` echoed back; `gcsUsageDataDetailsList[]`, one entry per period with
@@ -437,6 +447,19 @@ The app sends only two intervals:
 Shower time on that screen is `onDuration` ÷ 60, in minutes. Volume is `volume` in litres,
 converted to gallons only for a `Standard` account. **Nothing on the usage screen comes from
 MQTT.**
+
+**Each device has its own usage screen**: the valve's shows `gcs-usage`, the controller's
+shows `hub-usage`. Checked against the app on 2026-10-30: 2026-10-20 on the controller's screen
+read 216.36 gal and 1 hr 49 min, which is `hub-usage` (819 L, 6573 s); the valve's figure would
+have been 2 hr 6 min. On an install with a controller, **its screen gives the true shower time**
+(see [On-time](#on-time-the-valve-over-counts-some-showers)). The litres are the same on both.
+
+**The app's days are UTC days, labelled as local dates.** The app builds `FromDate` and `ToDate`
+from the phone's calendar, as dates with no time or zone, and draws the buckets in the order
+they arrive. So a shower after 17:00 PDT appears under the next date. Checked: 2026-10-22 read
+123.9 gal and 1 hr 11 min, the 469 L and 4319 s of that UTC day, which hold only the morning
+shower; the 18:12 PDT shower is under 10-23. Minutes are shown without the seconds (71.95 min
+reads 1 hr 11 min). The app's history goes back to 1 January of the previous year.
 
 #### Confirmed on a HUB-attached install, 2026-10-27
 
@@ -508,6 +531,64 @@ returns 200 with a differently shaped body:
   all seven days, which looks like defaults, not readings. Their units are unknown.
 * **Its `onDuration` is the shower's wall-clock time.** It matches the span of open outlets in
   the MQTT log to within seconds on every day, counting short closed gaps inside a shower.
+* **A day's figures did not change later.** 10-20 and 10-21, read again on 10-30, were the
+  same to the litre and the second as on 10-27.
+
+#### Nothing finer than a UTC day — tried 2026-10-30
+
+On this install:
+
+| Endpoint | Request | Result |
+|---|---|---|
+| `hub-usage` | `Interval=Hour` | 400 |
+| `hub-usage` | `FromDate=2026-10-20T00:00:00-07:00&ToDate=2026-10-21T00:00:00-07:00&Interval=Day` | 200, the UTC days unchanged: the offset is ignored |
+| `hub-usage` | `…&Interval=Day&TimeZone=PST`, and `TimeZone=UTC` | 200, identical to each other and to the UTC days |
+| both | `FromDate=2026-10-20&ToDate=2026-10-30&Interval=Day&TimeZone=America/Los_Angeles` | 200, every day identical to the litre and the second to the same days read without it |
+
+`TimeZone` is a parameter of Kohler's EvoCycle usage endpoints (`evo-usage`,
+`evo-dashboard/waterusage`) in the same API; the usage calls for `GCS` and `HUB` do not declare
+it, and both ignore it. The decompile has no other usage call for these devices, no
+interval besides `Day` and `Month`, and no per-shower or hourly figure anywhere. **The finest
+water usage Kohler provides is one total per UTC day.** For a Home Assistant Energy dashboard
+that means daily statistics written at each UTC day's own date (as utility integrations such
+as Suez Water do), not a sensor whose jump would land at the hour it was fetched.
+
+#### When a shower reaches the cloud, and which day it is filed under — measured 2026-10-30
+
+Two showers on this install, with the water-on and water-off times taken from the valve's MQTT
+messages (PDT):
+
+| Shower | Added to the day | `gcs-usage` had it | `hub-usage` had it |
+|---|---|---|---|
+| 16:11:23 → 16:25:37 | 98 L, 855 s | not read | by 16:28:00, within 2 min 23 s of water off; not at 16:25:52 |
+| 16:52:26 → 17:05:02 | 78 L, 756 s on both | between 17:05:00 and 17:05:15, **within 13 s** of water off | between 17:07:00 and 17:07:15, **about 2 min** after water off |
+
+The second shower was read on both endpoints every 15 s from 17:04:45 to 17:08:00.
+
+* **Nothing is counted while the water runs.** `hub-usage` was unchanged 8 minutes into the
+  first shower, and both endpoints were unchanged 4, 6½ and 12 minutes into the second.
+* **Each shower arrives whole, once it ends.** The day's total rose by exactly that shower, and
+  its `onDuration` matched the MQTT span to the second (756 s) or within one (855 s against
+  854 s).
+* **The valve's series gets it first; the controller's follows about 2 minutes later.**
+* **A shower is filed under the UTC day it ends.** The second shower started at 23:52:26 UTC on
+  10-30 and ended at 00:05:02 UTC on 10-31. All of it, including the 7 min 34 s before
+  midnight, went to 10-31. 10-30 stayed at 1116 L on both endpoints.
+
+**Stops inside a shower** (from the MQTT logs and the daily `numberOfTimesValveSwitchedOn`,
+10-20 → 10-30):
+
+* `hub-usage` counts a closed gap as part of the shower: 10-25's 88 s stop is inside its
+  1680 s. *Inference:* the controller waits about 2 minutes after water off before it closes
+  and uploads a shower, which is the 2-minute delay above.
+* The valve counts the 60-minute cutoff and its immediate restart (a 2 s gap) as one switch-on
+  (10-22, 10-26, 10-28: count 1), and its `onDuration` leaves out those 2 s. Longer stops are
+  mostly counted as new switch-ons, with no clean threshold found.
+* Whether the valve uploads at a stop inside a shower, or only at the end, is untested.
+
+Two showers make these observations, not guarantees. They mean a reader can take the day's
+total just before and shortly after each shower, and record the difference at the shower's own
+water-off time in local time; a read after each UTC day closes then catches anything missed.
 
 #### On-time: the valve over-counts some showers
 
@@ -2757,7 +2838,7 @@ Five choices worth stating, because each rules out a plausible alternative:
 If every attempt still comes back empty the mode stays `None` and the integration logs
 `WARMUP_MODE_STILL_UNKNOWN` at WARNING — it says so rather than inventing a value.
 
-> **Compatibility.** `hacs.json` promises **2024.4** or later. The task API was checked at
+> **Compatibility.** `hacs.json` promises **2025.11** or later (2024.4 until 2026-10-30). The task API was checked at
 > both ends, the low one older still: in **2024.2.0**
 > `ConfigEntry.async_create_background_task(hass, target, name)` is already a
 > `@callback def`, `HomeAssistant.async_create_background_task` already documented

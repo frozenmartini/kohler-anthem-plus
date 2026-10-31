@@ -505,6 +505,13 @@ integration's full MQTT log corpus, 2026-08-13 → 10-26:
 
   `totalFlow` shows the same thing, as small values that are two ASCII bytes (`24931` =
   `0x6163`, `ac`). The firmware is publishing whatever its buffer held.
+* **One pair spells the valve's own id.** `totalVolume` `862939507` is `0x336F6973`, and
+  `totalFlow` `13106` is `0x3332`. Read low byte first, they are `sio3` and `23`, consecutive
+  characters in the middle of this valve's device id, `gcs-sio32343h7`. On 2026-10-30 the low byte of that `totalVolume`
+  (where the `s` sits) counted up instead: `0x19` (25) at 06:29 PDT to `0x4C` (76) at 16:25.
+  It rose by 1 between two messages 0.1 s apart, by 35 over eight hours with no water and no
+  valve message, and by 4 over a 98 L shower. It counts some event, not water, and as one byte
+  it wraps at 255.
 * **When `totalFlow` is `1`, `totalVolume` is usually the valve's uptime in milliseconds.**
   It is a whole number of seconds × 1000, and over gaps of hours to days it rises at
   998–1003 per second. Message time minus `totalVolume` ÷ 1000 points to the moment of the last

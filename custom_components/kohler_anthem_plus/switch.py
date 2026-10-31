@@ -42,6 +42,9 @@ from .const import (
     WARMUP_AUTO_RESTORE_DELAY_SECONDS,
     WARMUP_AUTO_RESTORE_NO_TARGET,
     WARMUP_AUTO_RESTORE_ON,
+    WATER_USAGE_DAILY_HOUR,
+    WATER_USAGE_DAILY_MINUTE,
+    WATER_USAGE_READ_DELAY_SECONDS,
 )
 from .coordinator import (
     Controller,
@@ -51,6 +54,7 @@ from .coordinator import (
 )
 from .entity import KohlerControllerEntity, KohlerValveEntity
 from .select import OptimisticOptionMixin
+from .water_usage import DAILY, PER_SHOWER
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +77,10 @@ async def async_setup_entry(
         entities.append(EndlessShowerSwitch(coordinator, valve))
         entities.append(WarmupAutoRestoreSwitch(coordinator, valve))
         entities.append(ValveReportLogSwitch(coordinator, valve))
+        entities += [
+            ValveWaterUsageSwitch(coordinator, valve, PER_SHOWER),
+            ValveWaterUsageSwitch(coordinator, valve, DAILY),
+        ]
         entities.extend(
             ZoneOutletSwitch(coordinator, valve, zone, outlet)
             for zone in model.zones
@@ -84,6 +92,8 @@ async def async_setup_entry(
             HubShowerSwitch(coordinator, controller),
             HubSystemSwitch(coordinator, controller),
             ControllerReportLogSwitch(coordinator, controller),
+            ControllerWaterUsageSwitch(coordinator, controller, PER_SHOWER),
+            ControllerWaterUsageSwitch(coordinator, controller, DAILY),
         ]
 
     async_add_entities(entities)
@@ -663,3 +673,84 @@ class ControllerReportLogSwitch(_ReportLogSwitch, KohlerControllerEntity):
     ) -> None:
         super().__init__(coordinator, controller)
         self._attr_unique_id = f"{self._device_id}_report_log"
+
+
+class _WaterUsageSwitch(SwitchEntity):
+    """One of a device's two "Water usage" switches. Off by default; see `water_usage.py`.
+
+    **Water usage** reads this device's usage history 2 min 30 s after each shower ends;
+    **Water usage daily** reads it at 00:05 UTC for the day that just closed. Either one on
+    writes the device's water and shower time into Home Assistant's statistics, and the first
+    one on adds the water to the Energy dashboard. Both off: no request is made.
+
+    The state lives in the entry's options (`CONF_WATER_USAGE`), reload-ignored, so a toggle
+    takes effect at once and survives a restart.
+    """
+
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def _setup(self, which: str) -> None:
+        self._which = which
+        if which == PER_SHOWER:
+            self._attr_name = "Water usage"
+            self._attr_icon = "mdi:water"
+            self._attr_unique_id = f"{self._device_id}_water_usage"
+        else:
+            self._attr_name = "Water usage daily"
+            self._attr_icon = "mdi:water-sync"
+            self._attr_unique_id = f"{self._device_id}_water_usage_daily"
+
+    @property
+    def available(self) -> bool:
+        """A setting, not a reading — usable before any device state has arrived."""
+        return self.coordinator.last_update_success and self.coordinator.water_usage is not None
+
+    @property
+    def is_on(self) -> bool:
+        usage = self.coordinator.water_usage
+        return usage is not None and usage.is_on(self._device_id, self._which)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Where the numbers go and when they are read, visible without the docs."""
+        usage = self.coordinator.water_usage
+        device = None if usage is None else usage.devices.get(self._device_id)
+        if device is None:
+            return {}
+        reads = (
+            f"{int(WATER_USAGE_READ_DELAY_SECONDS)} s after each shower"
+            if self._which == PER_SHOWER
+            else f"{WATER_USAGE_DAILY_HOUR:02d}:{WATER_USAGE_DAILY_MINUTE:02d} UTC"
+        )
+        return {
+            "reads": reads,
+            "water_statistic": device.water.statistic_id,
+            "shower_time_statistic": device.time.statistic_id,
+            "unit": usage.unit,
+        }
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.water_usage.async_set(self._device_id, self._which, True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.water_usage.async_set(self._device_id, self._which, False)
+        self.async_write_ha_state()
+
+
+class ValveWaterUsageSwitch(_WaterUsageSwitch, KohlerValveEntity):
+    """A "Water usage" switch on the Anthem Valve device page: reads `gcs-usage`."""
+
+    def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve, which: str) -> None:
+        super().__init__(coordinator, valve)
+        self._setup(which)
+
+
+class ControllerWaterUsageSwitch(_WaterUsageSwitch, KohlerControllerEntity):
+    """A "Water usage" switch on the Anthem Plus device page: reads `hub-usage`."""
+
+    def __init__(
+        self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller, which: str
+    ) -> None:
+        super().__init__(coordinator, controller)
+        self._setup(which)

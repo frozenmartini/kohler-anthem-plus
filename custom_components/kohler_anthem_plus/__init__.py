@@ -33,6 +33,7 @@ from .coordinator import (
 from .const import DOMAIN, ISSUE_NOT_SET_UP, ISSUE_OLD_CAPTURE_FOLDER, OLD_CAPTURE_DIR
 from .repairs import ASIDE_SUFFIX, inspect_old_capture_folder
 from .services import async_register_services, async_unregister_services
+from .water_usage import water_usage_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -263,6 +264,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Delete what the entry kept in `.storage`: Endless Shower's saved zone clocks."""
     await zone_clock_store(hass, entry.entry_id).async_remove()
+    # And the water usage switches' last-read totals. Their statistics stay: that is history.
+    await water_usage_store(hass, entry.entry_id).async_remove()
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

@@ -238,6 +238,12 @@ def _build(
         payload["controller"] = reports[0]
         payload["controllers"] = reports
 
+    # The "Water usage" switches, per device id: which are on, the statistic ids, the unit and
+    # the last-read day totals. Absent while the feature has not started.
+    usage = getattr(coordinator, "water_usage", None)
+    if usage is not None:
+        payload["water_usage"] = usage.diagnostics()
+
     return payload
 
 
