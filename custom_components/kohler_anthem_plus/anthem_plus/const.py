@@ -84,6 +84,9 @@ HUB_DIAGNOSTICS_ACTIVE = f"{DEVICE_API}/hub-diagnostics/{{device_id}}/active"
 HUB_USAGE = f"{DEVICE_API}/hub-usage/{{device_id}}"
 GCS_PRESETS = f"{DEVICE_API}/gcs-preset/{{device_id}}"
 GCS_STATE = f"{DEVICE_API}/gcs-state/{{device_id}}"
+# Water usage history, one total per UTC day. Same reply shape as HUB_USAGE but for the list
+# name; refuses a ToDate after today's UTC date. See `usage.py`.
+GCS_USAGE = f"{DEVICE_API}/gcs-usage/{{device_id}}"
 # The valve's settings block — the only source of outlet topology that does not need a
 # controller. Distinct from gcs-configuration, which is null on a controller-attached valve.
 GCS_ADVANCE_STATE = f"{DEVICE_API}/gcs-state/gcsadvancestate/{{device_id}}"

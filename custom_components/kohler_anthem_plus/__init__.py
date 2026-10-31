@@ -38,6 +38,7 @@ from .light_board import entry as board_entry
 from .light_board import merge as board_merge
 from .repairs import ASIDE_SUFFIX, inspect_old_capture_folder
 from .services import async_register_services, async_unregister_services
+from .water_usage import water_usage_store
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -312,6 +313,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await board_entry.async_remove_entry(hass, entry)
         return
     await zone_clock_store(hass, entry.entry_id).async_remove()
+    # And the water usage switches' last-read totals. Their statistics stay: that is history.
+    await water_usage_store(hass, entry.entry_id).async_remove()
 
 
 async def async_remove_config_entry_device(

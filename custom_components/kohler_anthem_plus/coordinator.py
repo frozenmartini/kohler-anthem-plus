@@ -93,6 +93,7 @@ from .anthem_plus.valve_hex import (
     preset_words_to_pair,
 )
 from .cloud_watch import CloudConnectionWatch
+from .water_usage import WaterUsage
 
 # DEV CAPTURE SEAM. The author's own always-on capture — raw MQTT plus the cutoff and
 # warm-up trails, one file each in <config>/kohler_anthem_plus_raw/ — lives in a gitignored
@@ -988,7 +989,7 @@ class Valve:
         would otherwise stack a six-minute walk per reconnect, all reading the same field.
 
         **Checked against the whole supported range, 2026-09-15.** `hacs.json` and the README
-        promise **2024.4** or later (2024.2 when this was checked), so "it works on this box"
+        promise **2025.11** or later (2024.4 until 2026-10-30, 2024.2 when this was checked), so "it works on this box"
         is not the test:
 
         * **2024.2.0** (the floor then) — `ConfigEntry.async_create_background_task(hass, target,
@@ -2723,6 +2724,9 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._journals_closed = False
         self._reauth_requested = False
         self._reseed_task: asyncio.Task | None = None
+        # The opt-in "Water usage" switches. Built at the end of `async_setup`, once the
+        # devices are known. See `water_usage.py`.
+        self.water_usage: WaterUsage | None = None
         self.client.on_connectivity = self._client_connectivity
         self.client.on_command = self.command_event
 
@@ -3097,6 +3101,13 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Same event-driven quiet check as the valve, but each controller's timer is
             # reset only by MQTT envelopes carrying that controller's device id.
             controller.cloud_watch.async_start()
+        # Last, and guarded: an opt-in extra must never stop the integration from starting.
+        # Nothing is read here; a switch that is on waits for the next shower or 00:05 UTC.
+        try:
+            self.water_usage = WaterUsage(self)
+            await self.water_usage.async_start()
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Water usage did not start", exc_info=True)
 
     @callback
     def _migrate_valve_settings(self, device_id: str) -> None:
@@ -3233,6 +3244,8 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._reseed_task.cancel()
         for valve in self.valves:
             valve.stop()
+        if self.water_usage is not None:
+            self.water_usage.stop()
         if any(valve.saved_clocks is not None for valve in self.valves):
             # Now rather than on the delay: a reload builds the next coordinator at once,
             # and it must read these, not the file as it was. While Home Assistant is

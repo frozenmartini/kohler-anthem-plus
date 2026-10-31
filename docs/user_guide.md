@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="#install"><img src="https://img.shields.io/badge/HACS-custom-41BDF5" alt="HACS: custom repository"></a>
-  <img src="https://img.shields.io/badge/Home%20Assistant-2024.4%2B-41BDF5" alt="Home Assistant 2024.4 or later">
+  <img src="https://img.shields.io/badge/Home%20Assistant-2025.11%2B-41BDF5" alt="Home Assistant 2025.11 or later">
   <img src="https://img.shields.io/badge/source%20code-MIT-green" alt="Source code: MIT">
 </p>
 
@@ -80,6 +80,9 @@ the broker replays nothing when you connect, so the state has to come from somew
   goes to the valve as a single command — the form to use from an automation, because the valve
   cannot take two commands back to back. Optionally keeps the shower on past the valve's
   warm-up pause.
+* **Water usage, if you want it.** Two opt-in switches per device put each shower's water and
+  time into Home Assistant's statistics and the Energy dashboard, from Kohler's own usage
+  history. Off by default; off means no extra calls.
 * **Raw escape hatch.** A `send_valve_hex` service for anything the normal controls cannot do.
 * **Forensics built in.** The integration writes its own MQTT capture and analysis journals,
   which is how most of `docs/` was established in the first place.
@@ -176,6 +179,7 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Endless Shower` | switch | Re-open a zone the valve closed on its run-time limit |
 | `Status` | sensor | `Water Running`, `Paused`, `Warming Up`, `Idle` |
 | `At Temperature` | binary sensor | Whether the water has reached its setpoint |
+| `Water usage` / `Water usage daily` | switch (configuration) | **Off by default.** Water used and shower time into Home Assistant's statistics and the Energy dashboard, read from the valve's usage history — see [Water usage](#water-usage) |
 
 ### Anthem+ controller
 
@@ -189,6 +193,7 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Zone N Outlet M` | binary sensor | Read-only outlet state as the controller sees it |
 | `Music` / `Steam` | binary sensor | Read-only accessory state |
 | `Light group A` / `B` / `C` | binary sensor | Read-only on / off for each hub light group, with brightness and colour as attributes. See [Light groups](#light-groups) |
+| `Water usage` / `Water usage daily` | switch (configuration) | **Off by default.** The same, from the controller's usage history — see [Water usage](#water-usage) |
 
 ### Light groups
 
@@ -641,7 +646,7 @@ attachment says both what arrived and what the integration made of it:
 | A line with… | is | and carries |
 |---|---|---|
 | `topic` | a raw MQTT message, exactly as received, before any decoding | `topic`, `payload` (or `payload_b64`), `qos`, `retain` |
-| `journal` + `event` | one of the integration's own decision records | `journal` is `cutoff` (the run-time cutoff detector: every zone start and stop, every close it judged, the verdict and why), `warmup` (every warm-up mode change, who wrote it, and what Auto-Restore did about it), `connectivity` (cloud and MQTT failures, retries and recovery) or `commands` (every command sent to Kohler and Kohler's answer — so a button that "did nothing" shows whether the command left, and what came back) |
+| `journal` + `event` | one of the integration's own decision records | `journal` is `cutoff` (the run-time cutoff detector: every zone start and stop, every close it judged, the verdict and why), `warmup` (every warm-up mode change, who wrote it, and what Auto-Restore did about it), `connectivity` (cloud and MQTT failures, retries and recovery), `commands` (every command sent to Kohler and Kohler's answer — so a button that "did nothing" shows whether the command left, and what came back) or `water_usage` (the [Water usage](#water-usage) switches: each read, Kohler's day totals, and what was added where) |
 
 The decision records are written whether or not Endless Shower and Warmup Auto-Restore are
 on — the switches decide whether the integration *acts*, not whether it *records* — so a
@@ -877,9 +882,61 @@ next change. Two limits: it notices at the board's next change of its own, not a
 the moment the other light is paired, and it does nothing while Home Assistant has no connection to
 the Kohler cloud.
 
+### Water usage
+
+Two switches on each device page, under **Configuration**, both **off by default**. Turned
+on, they put the shower's water and time into Home Assistant's statistics, and the water into
+the **Energy dashboard**. The numbers are Kohler's own — measured by the valve's flow sensor,
+the same litres the Konnect app's usage screen shows — read from the device's usage history.
+
+| Switch | Reads | Calls to Kohler |
+|---|---|---|
+| **Water usage** | 2 minutes 30 seconds after each shower ends | about one per shower |
+| **Water usage daily** | at 00:05 UTC, for the day that just closed | one a day |
+
+**With both off, nothing is read.** Either one is enough; with both on, the daily read adds
+only what the per-shower reads missed — a shower while Home Assistant was down, or one Kohler
+was slow to file. Each read asks for yesterday and today and adds the rise since the last
+read, so a shower is never counted twice. Water back on within the 2 minutes 30 seconds is a
+pause, not the end: the read waits for the next stop. A Home Assistant restart reads nothing;
+the next shower or the next 00:05 UTC does. The one exception is a switch that is on but never
+got its starting totals (that first read failed): it takes them a minute after the start.
+
+**What you get, per device:**
+
+* **`<device> water usage`** — statistic `kohler_anthem_plus:water_<device id>`, in **US
+  gallons** when your Konnect account uses Standard units, otherwise litres. If the account's
+  unit changes, the statistic's history is converted the next time Home Assistant starts —
+  the unit is read when the integration is set up, so set it up again after changing it in the
+  Konnect app.
+* **`<device> shower time`** — statistic `kohler_anthem_plus:shower_time_<device id>`, in
+  minutes. The Energy dashboard does not show time; use a **Statistics graph** card.
+
+**The Energy dashboard.** The first switch you turn on adds the device's water to **Energy →
+Water → Individual water devices**. Two exceptions: it is not added if it is already there,
+and it is not added if the *other* device's water is there and that device still has a
+switch on — on a system with both a controller and a valve, both measure the same water, and
+two that both count would count it twice. If both statistics are there and both devices'
+switches are on, remove one. Turning the switches off stops the reads and leaves the
+statistics and the Energy entry as they are, so the history stays.
+
+**Hours and days.** Kohler keeps **one total per UTC day** and nothing finer. A per-shower read
+puts its litres in the hour the shower ended. The daily read puts a day's litres in that day's
+last UTC hour, 23:00 UTC — so a catch-up shows as one bar in your afternoon (4 pm in US Pacific
+summer time). A shower is filed under the UTC day it ends.
+
+**Which device.** On a system with both, the controller's figures are the ones the Konnect
+app's controller screen shows; the litres are identical on both. The valve's shower time can
+be too long for showers started at the valve, so the controller's time is the better one.
+
+> Adding to the Energy dashboard uses a part of Home Assistant that is not meant for
+> integrations, and a Home Assistant release could change it. If it fails, a warning in the
+> log says so and everything else works: add the statistic yourself under **Individual water
+> devices**.
+
 ## Requirements
 
-* Home Assistant **2024.4** or later
+* Home Assistant **2025.11** or later
 * A Kohler Konnect account, with the shower already set up in the Konnect app
 * **Internet access.** Control is cloud-only for both products. If Kohler's cloud is
   unreachable, nothing here can turn the shower on or off.
@@ -1244,6 +1301,9 @@ Konnect app.
   pause ends the session — so send everything in one command: the `custom_shower` action, or a
   single `send_valve_hex` word. The failure mode is water off, never water on.
 * **Tested on specific firmware.** See below.
+* **Water usage is daily at Kohler's end.** Kohler's history has one total per UTC day, so
+  the [Water usage](#water-usage) switches can place water by the hour of a shower's end at
+  best, and a daily catch-up lands at 23:00 UTC.
 * **The API is undocumented** and Kohler can change it without notice.
 
 ## Tested against

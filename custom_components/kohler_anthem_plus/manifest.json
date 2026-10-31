@@ -1,6 +1,10 @@
 {
   "domain": "kohler_anthem_plus",
   "name": "Kohler Anthem Plus",
+  "after_dependencies": [
+    "energy",
+    "recorder"
+  ],
   "codeowners": [
     "@frozenmartini"
   ],

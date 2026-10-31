@@ -33,10 +33,12 @@ from .const import (
     GCS_ADVANCE_STATE,
     GCS_PRESETS,
     GCS_STATE,
+    GCS_USAGE,
     HUB_CONFIGURATION,
     HUB_EXPERIENCES,
     HUB_FAVORITES,
     HUB_STATE,
+    HUB_USAGE,
     MOBILE_SETTINGS,
     SKU_GCS,
     SKU_HUB,
@@ -648,6 +650,31 @@ class KohlerClient:
         create, edit, rename, and delete, so preset changes do not need polling.
         """
         return await self.async_request("GET", GCS_PRESETS.format(device_id=device_id))
+
+    async def async_get_usage(
+        self, kind: str, device_id: str, from_date: str, to_date: str
+    ) -> Any:
+        """Water usage per UTC day, from the controller's history (`kind="hub"`, `hub-usage`)
+        or the valve's (`kind="valve"`, `gcs-usage`). Dates are `YYYY-MM-DD`, both inclusive.
+
+        Read only by the opt-in "Water usage" switches (`water_usage.py`). See `usage.py` for
+        the reply and `docs/gcs/api.md` for what was measured about it.
+
+        **Outside the account's outage gate** (`_async_gated_request`), on purpose. Through
+        the gate, a 429, a 5xx or a timeout from this optional read would count as the whole
+        cloud failing: every device marked lost and every command refused for a minute or
+        more, possibly just as someone turns the shower back on. Here a failure is only this
+        read's, and the caller retries it. It still respects the gate's state: no read while a
+        recovery is pending or the sign-in is blocked.
+        """
+        if self._auth_blocked:
+            raise AuthError("Kohler reauthentication required")
+        if self._cloud_backoff.remaining:
+            raise CloudUnavailable(self._cloud_backoff.remaining)
+        path = (HUB_USAGE if kind == "hub" else GCS_USAGE).format(device_id=device_id)
+        return await self._async_request(
+            "GET", f"{path}?FromDate={from_date}&ToDate={to_date}&Interval=Day"
+        )
 
     async def async_get_hub_favorites(self, device_id: str) -> dict[str, Any]:
         """The HUB's saved favourites — the unit of control for this device."""

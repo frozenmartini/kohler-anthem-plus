@@ -65,6 +65,10 @@ CONF_MOBILE_DEVICE_ID = "mobile_device_id"
 # here once, at setup, by `KohlerAnthemPlusCoordinator._migrate_valve_settings`.
 # Reload-ignored in both lists for the same reason every one of those keys was.
 CONF_VALVES = "valves"
+# The "Water usage" switches, keyed by device id (controllers and valves alike):
+# `{device_id: {"per_shower": bool, "daily": bool}}`. Reload-ignored: a switch writes it, and
+# `water_usage.py` reads it live. See `WaterUsage`.
+CONF_WATER_USAGE = "water_usage"
 
 # ---------------------------------------------------------------------------
 # Polling — deliberately none
@@ -493,6 +497,7 @@ RELOAD_IGNORED_OPTION_KEYS = frozenset(
         CONF_LAST_WARMUP_MODE,
         CONF_REPORT_LOG_FILE,
         CONF_VALVES,
+        CONF_WATER_USAGE,
     }
 )
 
@@ -648,3 +653,24 @@ CLOUD_CHECK_QUIET_SECONDS = 3 * 60 * 60.0
 # the entry.
 ZONE_CLOCK_STORE_VERSION = 1
 ZONE_CLOCK_SAVE_DELAY_SECONDS = 5.0
+
+# ---------------------------------------------------------------------------
+# Water usage — the opt-in "Water usage" switches (`water_usage.py`)
+# ---------------------------------------------------------------------------
+# Each device's last-read day totals, one small file per config entry in `.storage`, deleted
+# with the entry.
+WATER_USAGE_STORE_VERSION = 1
+# After water off, wait this long, then read. Measured 2026-10-30: a shower reaches the
+# controller's `hub-usage` whole about 2 minutes after water off, the valve's `gcs-usage`
+# within 13 s. 150 s is the controller's time plus 30 s; a read that comes too early costs
+# nothing, because the litres ride with the next read.
+WATER_USAGE_READ_DELAY_SECONDS = 150.0
+# One retry after a read that failed, then nothing until the next shower or the next day.
+WATER_USAGE_RETRY_SECONDS = 300.0
+# A switch that is on at start but has no totals to compare against (its first read failed
+# before a restart) takes them this long after start, once the connection has settled.
+WATER_USAGE_SEED_DELAY_SECONDS = 60.0
+# The daily read, UTC: five minutes after the day closes, so a shower ending at 23:59 has
+# reached Kohler's history.
+WATER_USAGE_DAILY_HOUR = 0
+WATER_USAGE_DAILY_MINUTE = 5
