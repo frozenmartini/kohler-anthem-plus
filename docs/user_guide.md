@@ -598,7 +598,7 @@ attachment says both what arrived and what the integration made of it:
 | A line with… | is | and carries |
 |---|---|---|
 | `topic` | a raw MQTT message, exactly as received, before any decoding | `topic`, `payload` (or `payload_b64`), `qos`, `retain` |
-| `journal` + `event` | one of the integration's own decision records | `journal` is `cutoff` (the run-time cutoff detector: every zone start and stop, every close it judged, the verdict and why), `warmup` (every warm-up mode change, who wrote it, and what Auto-Restore did about it), `connectivity` (cloud and MQTT failures, retries and recovery), `commands` (every command sent to Kohler and Kohler's answer — so a button that "did nothing" shows whether the command left, and what came back) or `water_usage` (the [Water usage](#water-usage) switches: each read, Kohler's day totals, and what was added where) |
+| `journal` + `event` | one of the integration's own decision records | `journal` is `cutoff` (the run-time cutoff detector: every zone start and stop, every close it judged, the verdict and why), `warmup` (every warm-up mode change, who wrote it, and what Auto-Restore did about it), `connectivity` (cloud and MQTT failures, retries and recovery), `commands` (every command sent to Kohler and Kohler's answer — so a button that "did nothing" shows whether the command left, and what came back) or `water_usage` (the [Water usage](#water-usage) switches: each switch change; each shower's end and what each valve reported; each request as it went out; and each read with the time Kohler took, Kohler's reply as sent, both switches' states, and every statistics row written) |
 
 The decision records are written whether or not Endless Shower and Warmup Auto-Restore are
 on — the switches decide whether the integration *acts*, not whether it *records* — so a
@@ -632,36 +632,41 @@ the same litres the Konnect app's usage screen shows — read from the device's 
 | **Water usage** | 2 minutes 30 seconds after each shower ends | about one per shower |
 | **Water usage daily** | at 00:05 UTC, for the day that just closed | one a day |
 
-**With both off, nothing is read.** Either one is enough; with both on, the daily read adds
-only what the per-shower reads missed — a shower while Home Assistant was down, or one Kohler
-was slow to file. Each read asks for yesterday and today and adds the rise since the last
-read, so a shower is never counted twice. Water back on within the 2 minutes 30 seconds is a
+**With both off, nothing is read.** **Each switch is its own count,** with its own
+statistics: the daily read never fills in what a per-shower read missed, so the two can be
+compared side by side. Each read asks for yesterday and today and adds the rise since that
+switch's last read, so a shower is never counted twice in the same statistic. A shower the
+per-shower read missed (Home Assistant was down, or Kohler was slow to file it) arrives with
+the next shower, in that shower's hour. Water back on within the 2 minutes 30 seconds is a
 pause, not the end: the read waits for the next stop. A Home Assistant restart reads nothing;
 the next shower or the next 00:05 UTC does. The one exception is a switch that is on but never
 got its starting totals (that first read failed): it takes them a minute after the start.
 
-**What you get, per device:**
+**What you get, per device and switch:**
 
-* **`<device> water usage`** — statistic `kohler_anthem_plus:water_<device id>`, in **US
-  gallons** when your Konnect account uses Standard units, otherwise litres. If the account's
-  unit changes, the statistic's history is converted the next time Home Assistant starts —
-  the unit is read when the integration is set up, so set it up again after changing it in the
-  Konnect app.
-* **`<device> shower time`** — statistic `kohler_anthem_plus:shower_time_<device id>`, in
-  minutes. The Energy dashboard does not show time; use a **Statistics graph** card.
+| Switch | Water | Shower time |
+|---|---|---|
+| **Water usage** | `<device> water usage`, `kohler_anthem_plus:water_<device id>` | `<device> shower time`, `kohler_anthem_plus:shower_time_<device id>` |
+| **Water usage daily** | `<device> water usage daily`, `kohler_anthem_plus:water_daily_<device id>` | `<device> shower time daily`, `kohler_anthem_plus:shower_time_daily_<device id>` |
 
-**The Energy dashboard.** The first switch you turn on adds the device's water to **Energy →
-Water → Individual water devices**. Two exceptions: it is not added if it is already there,
-and it is not added if the *other* device's water is there and that device still has a
-switch on — on a system with both a controller and a valve, both measure the same water, and
-two that both count would count it twice. If both statistics are there and both devices'
-switches are on, remove one. Turning the switches off stops the reads and leaves the
-statistics and the Energy entry as they are, so the history stays.
+* **Water** is in **US gallons** when your Konnect account uses Standard units, otherwise
+  litres. If the account's unit changes, the statistic's history is converted the next time
+  Home Assistant starts — the unit is read when the integration is set up, so set it up again
+  after changing it in the Konnect app.
+* **Shower time** is in minutes. The Energy dashboard does not show time; use a **Statistics
+  graph** card with the stat type **Change**.
+
+**The Energy dashboard.** Each switch you turn on adds its water to **Energy → Water →
+Individual water devices**, unless it is already there. On a system with both a controller
+and a valve, both measure the same water, and with both switches on each device counts it
+twice more: the bars add up to a multiple of what was used. Remove the ones you do not want.
+Turning a switch off stops its reads and leaves its statistics and its Energy entry as they
+are, so the history stays.
 
 **Hours and days.** Kohler keeps **one total per UTC day** and nothing finer. A per-shower read
 puts its litres in the hour the shower ended. The daily read puts a day's litres in that day's
-last UTC hour, 23:00 UTC — so a catch-up shows as one bar in your afternoon (4 pm in US Pacific
-summer time). A shower is filed under the UTC day it ends.
+last UTC hour, 23:00 UTC — so the daily statistics show one bar a day in your afternoon (4 pm
+in US Pacific summer time). A shower is filed under the UTC day it ends.
 
 **Which device.** On a system with both, the controller's figures are the ones the Konnect
 app's controller screen shows; the litres are identical on both. The valve's shower time can
@@ -1034,7 +1039,7 @@ Konnect app.
 * **Tested on specific firmware.** See below.
 * **Water usage is daily at Kohler's end.** Kohler's history has one total per UTC day, so
   the [Water usage](#water-usage) switches can place water by the hour of a shower's end at
-  best, and a daily catch-up lands at 23:00 UTC.
+  best, and the daily statistics put each whole day at 23:00 UTC.
 * **The API is undocumented** and Kohler can change it without notice.
 
 ## Tested against

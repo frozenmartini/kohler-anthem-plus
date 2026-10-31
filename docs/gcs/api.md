@@ -452,7 +452,7 @@ MQTT.**
 shows `hub-usage`. Checked against the app on 2026-10-30: 2026-10-20 on the controller's screen
 read 216.36 gal and 1 hr 49 min, which is `hub-usage` (819 L, 6573 s); the valve's figure would
 have been 2 hr 6 min. On an install with a controller, **its screen gives the true shower time**
-(see [On-time](#on-time-the-valve-over-counts-some-showers)). The litres are the same on both.
+(see [On-time](#on-time-the-valve-over-counts-some-showers)). The litres are the same on both on most days, not all (see [`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-controller)).
 
 **The app's days are UTC days, labelled as local dates.** The app builds `FromDate` and `ToDate`
 from the phone's calendar, as dates with no time or zone, and draws the buckets in the order
@@ -523,8 +523,20 @@ returns 200 with a differently shaped body:
   "maxVolume": 1201, "minVolume": 331, "avgVolume": 630.14, … }
 ```
 
-* **`volume` is identical to `gcs-usage` on every day, to the litre.** The controller has no
-  flow measurement of its own, so this is the valve's figure relayed.
+* **`volume` is identical to `gcs-usage` on most days, to the litre.** The controller has no
+  flow measurement of its own, so this is the valve's figure relayed. Over 2026-08-15 → 10-31
+  (both endpoints read together on 10-31), 48 of the 75 days with water were identical. On 26
+  the valve was higher, mostly by 7–79 L (several by 19–22 L, about one 40-second run), with
+  2026-08-18 +601 L and 09-23 +265 L the largest; on 08-17, 09-06 and 09-11 the controller had
+  0 L while the valve had water. On one day (09-28) the controller was higher, by 286 L. Over
+  the whole range: valve 49,309 L, controller 47,352 L. 10-13 → 10-30 were identical apart from
+  10-19.
+* **Once, the valve counted a shower twice.** On 2026-10-31 (UTC) a shower started with
+  `solowritesystem` and stopped on the controller's touchscreen added 232 L to the controller
+  and 464 L to the valve, with the valve's `onDuration` also counting it twice. It followed a
+  shower whose stop the valve never reported, the same night. Seven earlier showers started and
+  stopped the same way were identical in litres. The valve's `onDuration` runs high on most of
+  those days (see below), but by amounts that are not a copy of the shower.
 * **There is no `timestamp` and no `numberOfTimesValveSwitchedOn`.** It adds
   `maximumHotInletTemperature` and `minimumHotInletTemperature`.
 * `averageBlendTemperature` (75) and the two inlet temperatures (99 and 79) were the same on
@@ -614,7 +626,14 @@ fit a fixed amount, the outlets' 3600 s `maximumRunTime`, a multiple of the show
 any event in the logs. The test is to start a shower at the valve, stop it on the GCS
 touchscreen, and compare the two endpoints for that day.
 
-**For a consumer:** take litres from either endpoint. Take shower time from `hub-usage` on an
+Later showers started the same way kept the pattern: 10-29 +1801 s, 10-30 +4435 s (that one
+also had a Shower switch start in the middle), 10-31 a whole extra copy (see `hub-usage`
+above). **10-27 had none** (−5 s) from the same start and the same stop, so the over-count is
+not certain even for a valve-started shower. Litres were unaffected on every one of these days
+but 10-31.
+
+**For a consumer:** take litres from one endpoint, never both added: they agree on most days
+but not all. Energy-style use needs litres only, so the on-time error does not touch it. Take shower time from `hub-usage` on an
 install with a controller. Without a controller, the valve both starts and stops every session,
 so its own `onDuration` is the only figure, and it is presumably unaffected (untested).
 
