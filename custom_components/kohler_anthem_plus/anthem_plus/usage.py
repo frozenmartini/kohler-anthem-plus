@@ -6,9 +6,12 @@ date offset is ignored (`docs/gcs/api.md`, measured 2026-10-30). The controller'
 `hub-usage`, the valve's is `gcs-usage`; the two replies differ only in the name of the list.
 
 So "how much water did that shower use" is answered by reading the day totals after it and
-taking the rise since the totals read before it. `fold` does that against one set of saved
-totals, so the same totals read twice add nothing the second time. Each switch keeps its own
-set (`water_usage.py`), so the per-shower and the daily counts never take from each other.
+taking the rise since the totals read before it. `fold` does that against the per-shower
+switch's saved totals, so the same totals read twice add nothing the second time.
+
+The daily switch keeps no totals: it writes each closed UTC day whole, at noon UTC of that
+day (`day_noon`), and finds the days still to write from its own statistic's newest row
+(`missing_days`).
 
 `water_usage.py` drives this from Home Assistant; everything here is plain data in and out.
 """
@@ -28,17 +31,22 @@ USAGE_LIST_KEYS = {
 #: US gallons per litre — the factor the Konnect app converts with for a "Standard" account.
 GALLONS_PER_LITRE = 0.264172
 
-#: Saved day totals older than the newest this many are dropped: a read only ever asks for
-#: yesterday and today, so a week is history nothing will compare against again.
+#: Saved day totals older than the newest this many are dropped: a per-shower read only ever
+#: folds yesterday and today, so a week is history nothing will compare against again.
 KEEP_DAYS = 7
+
+#: The most closed days one daily read writes (`missing_days`). An empty statistic gets this
+#: many at once; older missing days are left for an import (owner, 2026-10-31).
+FILL_DAYS = 14
 
 
 def usage_window(today: date) -> tuple[str, str]:
-    """`FromDate`, `ToDate` for a read: yesterday and today, UTC.
+    """`FromDate`, `ToDate` for a per-shower read: yesterday and today, UTC.
 
     Yesterday, because a shower that crossed UTC midnight is filed under the day it ended and
-    the daily read at 00:05 UTC is for the day that just closed. Not tomorrow: `gcs-usage`
-    refuses a `ToDate` after today's UTC date with a 400 (`hub-usage` accepts it).
+    the closing read at 00:05 UTC is for the day that just closed. A daily read moves
+    `FromDate` back to the oldest day it is missing. Not tomorrow: `gcs-usage` refuses a
+    `ToDate` after today's UTC date with a 400 (`hub-usage` accepts it).
     """
     return (today - timedelta(days=1)).isoformat(), today.isoformat()
 
@@ -109,8 +117,33 @@ def hour_start(moment: datetime) -> datetime:
 
 
 def day_end_hour(day: str) -> datetime:
-    """23:00 UTC on `day`: where the daily read puts a closed day's litres."""
+    """23:00 UTC on `day`, the last hour of Kohler's day: where the per-shower switch's closing
+    read puts what it adds for a closed day."""
     return datetime.combine(date.fromisoformat(day), time(23), tzinfo=timezone.utc)
+
+
+def day_noon(day: str) -> datetime:
+    """12:00 UTC on `day`: where the daily switch writes a closed day (owner, 2026-10-31).
+
+    Noon, so the row falls on the same date as the Kohler app's day for anyone from UTC−11
+    to UTC+11; at 23:00 UTC everyone east of London would see each day one date late.
+    """
+    return datetime.combine(date.fromisoformat(day), time(12), tzinfo=timezone.utc)
+
+
+def missing_days(newest: date | None, yesterday: date, limit: int = FILL_DAYS) -> tuple[list[str], list[str]]:
+    """The closed days a daily statistic still needs, oldest first, and the older ones left out.
+
+    `newest` is the UTC date of the statistic's newest row, None when it has no rows. Missing
+    is every day after `newest` up to `yesterday`; for an empty statistic, the last `limit`
+    closed days. With more than `limit` missing, the newest `limit` are written and the rest
+    are returned as left out. A row dated today or later means nothing is missing. A hole
+    between older rows is not looked for: filling one means raising every later row's sum,
+    which is the import's job.
+    """
+    first = yesterday - timedelta(days=limit - 1) if newest is None else newest + timedelta(days=1)
+    days = [(first + timedelta(days=n)).isoformat() for n in range(max(0, (yesterday - first).days + 1))]
+    return days[-limit:], days[:-limit]
 
 
 def next_row(last: dict[str, Any] | None, hour: datetime, amount: float) -> dict[str, Any]:

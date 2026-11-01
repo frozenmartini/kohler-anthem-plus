@@ -629,18 +629,32 @@ the same litres the Konnect app's usage screen shows — read from the device's 
 
 | Switch | Reads | Calls to Kohler |
 |---|---|---|
-| **Water usage** | 2 minutes 30 seconds after each shower ends | about one per shower |
-| **Water usage daily** | at 00:05 UTC, for the day that just closed | one a day |
+| **Water usage** | 2 minutes 30 seconds after each shower ends, and at 00:05 UTC for the day that just closed | about one per shower, plus one a day |
+| **Water usage daily** | at 00:05 UTC, for every closed day it is missing | one a day |
 
-**With both off, nothing is read.** **Each switch is its own count,** with its own
-statistics: the daily read never fills in what a per-shower read missed, so the two can be
-compared side by side. Each read asks for yesterday and today and adds the rise since that
-switch's last read, so a shower is never counted twice in the same statistic. A shower the
-per-shower read missed (Home Assistant was down, or Kohler was slow to file it) arrives with
-the next shower, in that shower's hour. Water back on within the 2 minutes 30 seconds is a
-pause, not the end: the read waits for the next stop. A Home Assistant restart reads nothing;
-the next shower or the next 00:05 UTC does. The one exception is a switch that is on but never
-got its starting totals (that first read failed): it takes them a minute after the start.
+**With both off, nothing is read.** With both on, the 00:05 UTC read is one request per
+device for both. **Each switch is its own count,** with its own statistics, so the two can be
+compared side by side.
+
+* **Water usage** asks for yesterday and today after each shower and adds the rise since its
+  last read, so a shower is never counted twice. A shower the read missed (Home Assistant was
+  down, or Kohler was slow to file it) arrives with the next shower, in that shower's hour. At
+  00:05 UTC it also takes Kohler's whole closed day and adds what of it was not counted yet, so
+  once a day closes this count holds Kohler's figure for it. Water back on within the 2
+  minutes 30 seconds is a pause, not the end: the read waits for the next stop. Turning it on
+  takes its starting totals and counts only what comes after.
+* **Water usage daily** writes each closed UTC day exactly as Kohler reports it, one row per
+  day, days with no water included. It finds the days still to write from its own statistic:
+  every closed day after the newest one written, at most 14. Turned on for the first time, it
+  writes the last 14 closed days at once (turned on between 00:00 and 00:05 UTC, it leaves them
+  to the 00:05 read). After you delete its statistics, the next 00:05 UTC read writes them
+  again, or turn the switch off and on to write them at once. A day it could not get (Kohler
+  did not answer, or Home Assistant was off at 00:05 UTC) is asked for again by the retry 5
+  minutes later, or by the next day's read. The day in progress is never written.
+
+A Home Assistant restart reads nothing; the next shower or the next 00:05 UTC does. The one
+exception is a **Water usage** switch that is on but never got its starting totals (that
+first read failed): it takes them a minute after the start.
 
 **What you get, per device and switch:**
 
@@ -661,12 +675,14 @@ Individual water devices**, unless it is already there. On a system with both a 
 and a valve, both measure the same water, and with both switches on each device counts it
 twice more: the bars add up to a multiple of what was used. Remove the ones you do not want.
 Turning a switch off stops its reads and leaves its statistics and its Energy entry as they
-are, so the history stays.
+are, so the history stays. Turned on again, the daily switch fills the closed days it missed
+while off, up to 14.
 
 **Hours and days.** Kohler keeps **one total per UTC day** and nothing finer. A per-shower read
-puts its litres in the hour the shower ended. The daily read puts a day's litres in that day's
-last UTC hour, 23:00 UTC — so the daily statistics show one bar a day in your afternoon (4 pm
-in US Pacific summer time). A shower is filed under the UTC day it ends.
+puts its litres in the hour the shower ended; what the 00:05 UTC read adds goes in the closed
+day's last UTC hour, 23:00 UTC. The daily switch puts each whole day at noon UTC, so it falls
+on the same date as the Konnect app's day for anyone from UTC−11 to UTC+11 (5 am in US Pacific
+summer time). A shower is filed under the UTC day it ends.
 
 **Which device.** On a system with both, the controller's figures are the ones the Konnect
 app's controller screen shows; the litres are identical on both. The valve's shower time can
@@ -1095,7 +1111,7 @@ Konnect app.
 * **Tested on specific firmware.** See below.
 * **Water usage is daily at Kohler's end.** Kohler's history has one total per UTC day, so
   the [Water usage](#water-usage) switches can place water by the hour of a shower's end at
-  best, and the daily statistics put each whole day at 23:00 UTC.
+  best, and the daily statistics put each whole day at noon UTC.
 * **The API is undocumented** and Kohler can change it without notice.
 
 ## Tested against

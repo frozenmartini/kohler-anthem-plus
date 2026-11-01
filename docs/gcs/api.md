@@ -415,7 +415,8 @@ and is recorded here so nobody has to recover it again.
 off by default): the valve's switches read `gcs-usage`, the controller's read
 [`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-controller), each with `FromDate` =
 yesterday and `ToDate` = today (UTC) and `Interval=Day` — 2 min 30 s after a shower ends, or at
-00:05 UTC, or both. With the switches off no usage call is ever made. See the user guide's
+00:05 UTC, or both. The daily switch moves `FromDate` back to the oldest closed day its own
+statistic is missing, at most 14 days. With the switches off no usage call is ever made. See the user guide's
 *Water usage* section and `water_usage.py`. The
 interval table below comes from her two K-28210 valves, GCS-only, with no controller. The call
 was **confirmed on the reference (HUB-attached) install on 2026-10-27**, using the valve's own
