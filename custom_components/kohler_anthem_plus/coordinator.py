@@ -34,7 +34,7 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -121,6 +121,8 @@ except ImportError:  # every install but the author's
 # where that folder is still being written.
 DEV_CAPTURE_INSTALLED = _dev is not None
 from .const import (
+    BLANK_RECORD_MAX_STREAM_GAP_SECONDS,
+    BLANK_RECORD_MAX_VALVE_GAP_SECONDS,
     CONF_MOBILE_DEVICE_ID,
     CONF_OUTLET_RUN_TIMES,
     CONF_REFRESH_TOKEN,
@@ -163,6 +165,8 @@ from .const import (
     SHOWER_ON_PRESET_ID,
     ZONE_CLOCK_SAVE_DELAY_SECONDS,
     ZONE_CLOCK_STORE_VERSION,
+    cloud_connection_unique_id,
+    valve_reachability_unique_id,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -517,6 +521,10 @@ class Valve:
         # CLOUD CONNECTION WATCH: one per valve, because it is this valve's reachability it
         # reports. See `cloud_watch.py`.
         self.cloud_watch = CloudConnectionWatch(coordinator, self)
+        # The blank record last warned about, so a re-read of it after a stream break does
+        # not warn again. Cleared by a complete reconcile. See `note_blank_record`.
+        self._blank_warned = False
+        self._blank_warned_record: Any = None
         # Warmup auto-restore bookkeeping. `_warmup_self_write_*` is the same idea as
         # `ZoneCutoffDetector.note_local_write`: a change we caused must not be treated
         # as the device misbehaving, or turning warmup off from the dropdown would be
@@ -683,7 +691,10 @@ class Valve:
         # Recovery must invalidate old session assumptions before processing a new frame.
         self.cloud_watch.note_gcs_message()
         was_warmup = self.gcs_state.warmup_mode
+        self.gcs_state.reported_zones = set()
         changed = self.gcs_state.apply_envelope(envelope)
+        if self.gcs_state.reported_zones:
+            self.note_valve_report(self.gcs_state.reported_zones)
         if envelope.code == MSG_GCS_PRESET_STATUS:
             self.cloud_watch.favorite_ready = True
         if envelope.code == MSG_GCS_WARMUP_STATUS and self.gcs_state.warmup_mode:
@@ -699,6 +710,115 @@ class Valve:
         # contradiction check. CLOUD CONNECTION WATCH.
         self.resume_pending_warmup()
         return changed
+
+    def _record_is_blank(self, payload: Any) -> bool:
+        """True when the cloud's record holds no operating state at all for any zone."""
+        state = payload.get("state") if isinstance(payload, dict) else None
+        if not isinstance(state, dict):
+            return False
+        keys = ("pauseFlag", "temperatureSetpoint", "flowSetpoint", "out1", "out2", "out3")
+        for zone in self.model.zones:
+            word = state.get(f"valve{zone}")
+            if not isinstance(word, dict) or any(word.get(key) is not None for key in keys):
+                return False
+        return True
+
+    def _blank_record_kept_zones(self, payload: Any) -> set[int]:
+        """The zones whose held state may stand while the cloud's record is blank.
+
+        What the valve last reported wins over a blank record (owner, 2026-10-31). A zone
+        stands only when little can have been missed since we last held its complete state
+        (`CloudConnectionWatch.zone_basis`: a complete reconcile, or the valve's own report
+        of the zone): the cloud has not reported the valve offline since; the record was
+        made no more than `BLANK_RECORD_MAX_VALVE_GAP_SECONDS` after it, which bounds the
+        valve's own time off the cloud; and our stream was down for no more than
+        `BLANK_RECORD_MAX_STREAM_GAP_SECONDS` in total since, because a valve message sent
+        while it was down is lost.
+
+        A record made before the valve's report is older than what the valve said, so the
+        report stands. A record made before a complete cloud read is not fresh at all, and
+        drops the zones that read set. `createdTimestamp` is Kohler's clock and the basis
+        ours, a few seconds apart at most; a record without one keeps nothing.
+        """
+        if not self._record_is_blank(payload):
+            return set()
+        created = payload.get("createdTimestamp")
+        if isinstance(created, bool) or not isinstance(created, (int, float)):
+            return set()
+        down_now = self.coordinator.stream_down_total()
+        kept = set()
+        for zone, (at, down_mark, from_valve) in self.cloud_watch.zone_basis.items():
+            if zone not in self.model.zones:
+                continue
+            age = created - at
+            if age > BLANK_RECORD_MAX_VALVE_GAP_SECONDS or (age < 0 and not from_valve):
+                continue
+            if down_now - down_mark <= BLANK_RECORD_MAX_STREAM_GAP_SECONDS:
+                kept.add(zone)
+        return kept
+
+    def note_valve_report(self, zones: set[int]) -> None:
+        """The valve has just reported these zones' full state: what a blank record must not undo."""
+        mark = self.coordinator.stream_down_total()
+        now = time.time()
+        for zone in zones & set(self.model.zones):
+            self.cloud_watch.zone_basis[zone] = (now, mark, True)
+
+    def note_blank_record(self, payload: Any) -> None:
+        """Kohler's cloud says Connected but holds no state for the valve: stay usable.
+
+        Seen 2026-10-31: the cloud made the valve a new record at 05:40 PDT with every
+        state field null, and it stayed that way until the valve next reported — which it
+        only does when used. Refusing commands until then locked the shower out of Home
+        Assistant for four hours while the Konnect app ran it. Owner's decisions, 2026-10-31:
+
+        * **Commands go through** (`CloudConnectionWatch.commandable`). The valve answers
+          the first one with its full status, which fills the record, and the normal
+          reconcile then makes the valve fully operational again.
+        * **Nothing from the blank record is copied in.** A zone's held state stands when
+          `_blank_record_kept_zones` allows; otherwise it is unknown, and a command treats
+          it as closed — which can only ever close a zone, never open one.
+        * **Temperature is unknown** unless the valve itself reported the zone since we last
+          held it. The valve's next status message makes it known (`GcsState._apply_solo`).
+          A command that has to carry an unknown one sends the valve's own default
+          (`GcsState.zone_default_temperature`), as the Konnect app does.
+
+        Automatic writes need a complete state (`operational`): the warm-up restore and the
+        Endless Shower restart wait for it, and a custom shower's resume after warm-up is
+        not done at all over a blank record.
+        """
+        watch = self.cloud_watch
+        if watch.blank_record:
+            # Already judged since the last reconcile or stream break. A stream break
+            # judges again, and what the valve reported in the meantime stands by its own
+            # `zone_basis` entry.
+            return
+        kept = self._blank_record_kept_zones(payload)
+        reported = {zone for zone in kept if watch.zone_basis[zone][2]}
+        for zone in self.model.zones:
+            if zone not in kept:
+                setattr(self.gcs_state, f"valve{zone}", None)
+        self.gcs_state.unknown_temperatures = set(self.model.zones) - reported
+        watch.blank_record = True
+        # Never "operational" over a blank record, whichever path read it: a manual refresh
+        # reconciles without first invalidating, and automatic writes key off this.
+        watch.state_ready = False
+        watch.warmup_ready = False
+        created = payload.get("createdTimestamp")
+        watch.journal(
+            "blank_record",
+            outlets="kept" if kept == set(self.model.zones) else "unknown" if not kept else "partly kept",
+            created=created,
+        )
+        if self._blank_warned and self._blank_warned_record == created:
+            # One warning per record, however many stream breaks re-read it.
+            return
+        self._blank_warned, self._blank_warned_record = True, created
+        _LOGGER.warning(
+            "Kohler valve %s: Kohler's cloud holds a blank record for it; commands still go "
+            "through, and its state fills in when the valve next reports",
+            self.device_id,
+        )
 
     def connectivity_lost(self, reason: str) -> None:
         """Cancel water-capable tasks; retain only eligible warmup configuration intent."""
@@ -872,8 +992,18 @@ class Valve:
                 )
                 if self.cloud_watch.cloud_connected is not True:
                     raise KohlerError("No current valve state while cloud reachability is unknown or offline")
+                self.cloud_watch.note_record_answer(payload)
             was_warmup = self.gcs_state.warmup_mode
-            self.gcs_state.apply_rest_state(payload)
+            # A blank record would seed made-up defaults (38 °C, no flow, outlets off) over
+            # the state we last held. See `note_blank_record`.
+            if self._record_is_blank(payload):
+                self.note_blank_record(payload)
+            else:
+                # The words this writes are the cloud's, and a partly filled record's are
+                # made up: no earlier report or read may vouch for them over a later blank
+                # record. A complete reconcile sets the basis again.
+                self.cloud_watch.zone_basis.clear()
+                self.gcs_state.apply_rest_state(payload)
             mode_now = self.gcs_state.warmup_mode
             if was_warmup is not None and mode_now != was_warmup:
                 # The mode moved while we were not listening. `apply_rest_state` writes
@@ -1721,15 +1851,15 @@ class Valve:
         }
         if zone_masks:
             masks.update(zone_masks)
-        if any(masks.values()) and not paused and not self.cloud_watch.operational:
+        if any(masks.values()) and not paused and not self.cloud_watch.commandable:
             raise HomeAssistantError("The valve is not ready for control; waiting for connectivity and current state")
 
         def resolve(zone: int, temperature: float | None, flow: float | None):
-            word = state.valve1 if zone == 1 else state.valve2
+            known = state.zone_temperature(zone)
             celsius = (
                 unit_to_celsius(temperature, self.temperature_unit)
                 if temperature is not None
-                else (word.temperature_celsius if word else 38.0)
+                else (known if known is not None else state.zone_default_temperature(zone))
             )
             # Flow does NOT inherit from the current word — see `DEFAULT_FLOW_PERCENT`.
             # Carrying it forward meant every Home Assistant write silently adopted whatever
@@ -1838,9 +1968,10 @@ class Valve:
             # Re-send zone 2 as it stands — never the sentinel, which would risk the device
             # discarding the whole command. See the docstring.
             current = self.gcs_state.valve2
+            known = self.gcs_state.zone_temperature(2)
             word2 = encode_word(
                 VALVE2_PREFIX,
-                current.temperature_celsius if current else 38.0,
+                known if known is not None else self.gcs_state.zone_default_temperature(2),
                 DEFAULT_FLOW_PERCENT,
                 current.outlet_mask if current else VALVE_STOP_MASK,
                 paused=current.paused if current else False,
@@ -1896,7 +2027,7 @@ class Valve:
             # Not named `decoded`: in `async_send_valve_hex` that is the response, and reusing
             # it here returned the last zone's raw `ValveWord` instead (v0.2.7 and earlier).
             closing[zone] = 0 if parsed.paused else parsed.outlet_mask
-        if any(closing.values()) and not self.cloud_watch.operational:
+        if any(closing.values()) and not self.cloud_watch.commandable:
             raise HomeAssistantError("The valve is not ready for control; waiting for connectivity and current state")
         self._note_local_write()
         self._cutoff.note_local_write(closing)
@@ -2006,6 +2137,11 @@ class Valve:
                 if outcome.decision is Decision.WAIT:
                     continue
                 if outcome.decision is Decision.RESUME:
+                    if not self.cloud_watch.operational:
+                        # An automatic write that turns water on: it waits for a complete
+                        # state, like the warm-up restore (owner, 2026-10-31).
+                        _LOGGER.info("custom_shower: state not complete (blank record); not resuming after the warm-up")
+                        return
                     _LOGGER.info(
                         "custom_shower: %s; resuming zone1=%s zone2=%s",
                         outcome.reason,
@@ -2047,7 +2183,7 @@ class Valve:
         """
         if self.gcs is None:
             raise HomeAssistantError("No Anthem valve on this account")
-        if not self.cloud_watch.operational:
+        if not self.cloud_watch.commandable:
             raise HomeAssistantError("The valve is not ready for control")
         self._note_local_write()
         try:
@@ -2162,13 +2298,22 @@ class Valve:
                 f"{mode!r} is not a warmup mode this integration writes. Expected one of: "
                 + ", ".join(WARMUP_MODES_CURRENT)
             )
-        if not self.cloud_watch.operational:
+        if not self.cloud_watch.commandable:
             raise HomeAssistantError("The valve is not ready for control")
         state = self.gcs_state
         if state is not None and state.is_running:
             raise HomeAssistantError(
                 "Warmup cannot be changed while the shower is running. The Konnect app "
                 "blocks this too. Turn the water off and try again."
+            )
+        # Unknown outlets read as "not running", so the check above would pass while water
+        # may be flowing. Seen only over a blank cloud record after a long gap
+        # (`note_blank_record`); the valve's next message makes them known. Owner, 2026-10-31.
+        if state is not None and any(state.zone_word(zone) is None for zone in self.model.zones):
+            raise HomeAssistantError(
+                "The valve has not reported which outlets are open yet, so warmup cannot be "
+                "changed safely. Try again once the valve has reported, for example after "
+                "the next shower."
             )
         # Recorded before the call, not after: the valve's echo can arrive while the POST
         # is still in flight, and a disable we caused must be recognisable by then.
@@ -2198,7 +2343,7 @@ class Valve:
         for delay in WARMUP_READBACK_DELAYS:
             if delay:
                 await asyncio.sleep(delay)
-            if not self.cloud_watch.operational:
+            if not self.cloud_watch.commandable:
                 return False
             confirmed = await self.async_read_warmup_mode()
             if confirmed == mode:
@@ -2719,6 +2864,10 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # like the connectivity events above.
         self._command_events: deque = deque(maxlen=64)
         self._closing = False
+        # When our MQTT stream went down, while it is down, and how long it has been down in
+        # total over earlier outages. See `stream_down_total`.
+        self._stream_lost_at: float | None = None
+        self._stream_down_total = 0.0
         # Set just before the journal sinks are closed on unload. `_closing` comes earlier
         # and must not stop a command's result: see `command_event`.
         self._journals_closed = False
@@ -2810,6 +2959,8 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._closing:
             return
         self.connectivity_event("mqtt_disconnected")
+        if self._stream_lost_at is None:
+            self._stream_lost_at = time.monotonic()
         for device in [*self.valves, *self.controllers]:
             device.cloud_watch.transport_lost("MQTT disconnected")
         self.async_refresh_entities()
@@ -2822,12 +2973,45 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             known[controller.device_id] = [1, 2]
             self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, "controller_ports": known})
 
-    async def async_reconcile_device(self, device: Valve | Controller, payload: Any, generation: int) -> None:
-        """Adopt a complete current snapshot; never replay a pre-outage session."""
-        watch = device.cloud_watch
+    def stream_down_total(self) -> float:
+        """Seconds our MQTT stream has been down since setup, the current outage included.
+
+        Monotonic. The difference between two readings is how long the stream was down in
+        between: what `Valve._blank_record_kept_zones` bounds.
+        """
+        total = self._stream_down_total
+        if self._stream_lost_at is not None:
+            total += time.monotonic() - self._stream_lost_at
+        return total
+
+    def reachability_sensor_enabled(self, device: Valve | Controller) -> bool:
+        """Whether the device's reachability sensor is enabled. Asked by its 3-hour quiet check.
+
+        Disabling "Valve Reachable Online" or "System Controller Reachable" turns off that
+        device's quiet check, and nothing else. Read from the registry each time the check is
+        due, so no reload is needed. Exact unique ids, as in the sensor platform's
+        `_async_adopt_reachability_row`: the valve's text sensor, the controller's binary
+        sensor. No row yet (a fresh install before the platform ran) counts as enabled.
+        """
+        if isinstance(device, Valve):
+            platform, unique_id = "sensor", valve_reachability_unique_id(device.device_id)
+        else:
+            platform, unique_id = "binary_sensor", cloud_connection_unique_id(device.device_id)
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id(platform, DOMAIN, unique_id)
+        row = registry.async_get(entity_id) if entity_id else None
+        return row is None or row.disabled_by is None
+
+    def record_kind(self, device: Valve | Controller, payload: Any) -> str | None:
+        """What a cloud state record holds: "complete", "blank", "partial", or None.
+
+        None when there is no `state` object to judge at all. "blank" is a valve record with
+        every operating field null (`Valve._record_is_blank`); anything short of complete
+        that is not blank is "partial". Shared by the reconcile and the reachability text.
+        """
         state = payload.get("state") if isinstance(payload, dict) else None
-        if not isinstance(state, dict) or watch.cloud_connected is not True:
-            return
+        if not isinstance(state, dict):
+            return None
         if isinstance(device, Valve):
             complete = True
             for zone in device.model.zones:
@@ -2844,6 +3028,8 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     complete &= 0 <= float(word["flowSetpoint"]) <= 50
                 except (KeyError, TypeError, ValueError):
                     complete = False
+            if not complete and device._record_is_blank(payload):
+                return "blank"
         else:
             shower = state.get("shower")
             zones = {zone_number(item): item for item in shower if isinstance(item, dict)} if isinstance(shower, list) else {}
@@ -2852,8 +3038,22 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and isinstance(zones[zone].get("outlets"), list)
                 for zone in device.model.zones
             )
-        if not complete:
-            watch.journal("reconcile_incomplete", reason="missing operating state")
+        return "complete" if complete else "partial"
+
+    async def async_reconcile_device(self, device: Valve | Controller, payload: Any, generation: int) -> None:
+        """Adopt a complete current snapshot; never replay a pre-outage session."""
+        watch = device.cloud_watch
+        state = payload.get("state") if isinstance(payload, dict) else None
+        if not isinstance(state, dict) or watch.cloud_connected is not True:
+            return
+        kind = self.record_kind(device, payload)
+        if kind != "complete":
+            if kind == "blank":
+                device.note_blank_record(payload)
+            else:
+                # Partly filled is not blank: refused, as before 2026-10-31.
+                watch.blank_record = False
+            watch.journal("reconcile_incomplete", reason="blank record" if kind == "blank" else "missing operating state")
             return
         if generation != watch._generation or self._closing:
             return
@@ -2917,8 +3117,12 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         break
         watch.state_ready = True
         watch.needs_reseed = False
+        watch.blank_record = False
         watch.journal("reconcile_done")
         if isinstance(device, Valve):
+            mark, now = self.stream_down_total(), time.time()
+            watch.zone_basis = {zone: (now, mark, False) for zone in device.model.zones}
+            device._blank_warned = False
             # The first look at a clock saved before a restart, when the valve has said
             # nothing since. On 2026-10-06 its next message was the cut itself, 47 minutes
             # later — too late to time the zone from.
@@ -3078,6 +3282,10 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # has connected before, so silence from it is real silence.
             expect_warmup=first_registration,
         )
+        # Down until the first connect: a start that fails reaches no disconnect callback,
+        # and the time until the reconnect loop succeeds must count as stream lost.
+        if self._stream_lost_at is None:
+            self._stream_lost_at = time.monotonic()
         try:
             await self.stream.async_start()
         except (AuthError, KohlerError, ConnectionError, TimeoutError) as err:
@@ -3217,6 +3425,9 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Dropping the timings means a session spanning a reconnect is simply not judged,
         # rather than judged on a number we made up.
         self.connectivity_event("mqtt_connected")
+        if self._stream_lost_at is not None:
+            self._stream_down_total += time.monotonic() - self._stream_lost_at
+        self._stream_lost_at = None
         for valve in self.valves:
             valve.forget_timings()
         if self._reseed_task is None or self._reseed_task.done():

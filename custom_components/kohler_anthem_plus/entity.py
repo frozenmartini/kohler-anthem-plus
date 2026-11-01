@@ -70,7 +70,7 @@ class KohlerValveEntity(CoordinatorEntity[KohlerAnthemPlusCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and self._valve.cloud_watch.operational
+        return super().available and self._valve.cloud_watch.commandable
 
 
 class KohlerControllerEntity(CoordinatorEntity[KohlerAnthemPlusCoordinator]):

@@ -666,7 +666,11 @@ MQTT (re)connect**. A manual `homeassistant.update_entity` is the only other rou
 a warmup write reads `gcs-state` back up to three times to confirm itself.
 
 Connectivity is the deliberate exception: `cloud_watch.py` investigates a controller ON/valve
-silent contradiction after 60 seconds, or three hours of per-device silence. Healthy
+silent contradiction after 60 seconds, or three hours of per-device silence. The three-hour
+check is skipped while that device's reachability sensor is disabled in the entity registry
+(`KohlerAnthemPlusCoordinator.reachability_sensor_enabled`, read when the check is due); the
+timer keeps running, and the skip is journaled as `quiet_check_skipped`. A failed lookup
+counts as enabled. Healthy
 contradiction checks have a 30-minute cooldown. Detected outages/incomplete reconciliation
 use 1/2/5-minute recovery, slowing to 15 minutes after an hour and hourly after a day.
 The shared client gates cloud failures; each device retains an independent reachability
@@ -693,7 +697,10 @@ is set up as its own device).
 
 **The valve drops off Kohler's cloud on its own and returns only on a power cycle.** While it is
 gone the controller, the account and the MQTT stream can remain healthy. Historically valve
-entities simply froze; explicit device reachability now gates their operational availability.
+entities simply froze; explicit device reachability now gates their availability. Two levels:
+`operational` (connected with a complete state) is what automatic writes wait for, and
+`commandable` (operational, or connected over a blank record) is what valve entities and a
+user's command need. The controller's entities stay on `operational`.
 
 **MQTT can never report it.** Every message on that stream is published *by* the valve, so a
 disconnect is silence — and `GCS_SOLO_STS.IoTActive` reads `Active` in 1 020 of 1 020 captured
@@ -717,7 +724,8 @@ from device evidence, not an elapsed-time verdict. Two discovery conditions ask:
 activity — every `SHOWER_VALVE_STS` in the captured favourite bursts reads `z1:OFF z2:OFF` — so
 a missing valve message there means nothing.
 
-Surfaced as `binary_sensor.anthem_valve_cloud_connection`. A **failed** read is never a verdict:
+Surfaced as `sensor.anthem_valve_cloud_connection` ("Valve Reachable Online"), a text sensor since
+2026-10-31 (`sensor.reachability_text`; it was a binary sensor). A **failed** read is never a verdict:
 "we cannot reach Kohler" and "Kohler cannot reach the valve" are different faults.
 
 ⚠️ **Setup used to read the whole account three times.** `async_setup` seeds, then

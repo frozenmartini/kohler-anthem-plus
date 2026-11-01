@@ -646,6 +646,39 @@ CLOUD_CHECK_COOLDOWN_SECONDS = 1800.0
 # so a "false" trigger costs one request and reports Connected.
 CLOUD_CHECK_QUIET_SECONDS = 3 * 60 * 60.0
 
+# The longest our MQTT stream may have been down, in total, since the valve's last complete
+# state for that state to be kept when Kohler's cloud answers with a blank valve record.
+# A valve message sent while the stream was down is lost, so this bounds what can have been
+# missed. Owner's decision, 2026-10-31: 10 minutes (first written as 60 s, which the owner
+# judged too short) — see `Valve._blank_record_kept_zones`.
+BLANK_RECORD_MAX_STREAM_GAP_SECONDS = 600.0
+
+# The longest the valve itself can have been off Kohler's cloud: the blank record must have
+# been made within this long of the last complete state we held. A change at the valve while
+# it was off the cloud never reaches us, however healthy our own stream was. 2026-10-31:
+# 5.5 minutes (complete state 05:34:34 PDT, record made 05:40:09).
+BLANK_RECORD_MAX_VALVE_GAP_SECONDS = 600.0
+
+# How long "Valve Reachable Online" reads a bare `Connected` after the valve was last heard
+# from; after that it reads `Connected, last checked <time>`. Owner's decision, 2026-10-31:
+# the verdict comes from three-hourly checks when the valve is quiet, so a plain `Connected`
+# hours later claimed more than anyone had seen. See `sensor.reachability_text`.
+REACHABILITY_FRESH_SECONDS = 60 * 60.0
+
+
+# The reachability entities' unique ids, in one place: the 3-hour quiet check looks them up in
+# the entity registry (`KohlerAnthemPlusCoordinator.reachability_sensor_enabled`), and a
+# mismatch there fails silently — a missing row counts as enabled.
+def valve_reachability_unique_id(device_id: str) -> str:
+    """The valve's "Valve Reachable Online" text sensor."""
+    return f"{device_id}_reachable_online"
+
+
+def cloud_connection_unique_id(device_id: str) -> str:
+    """The controller's "System Controller Reachable" binary sensor, and the valve's retired one."""
+    return f"{device_id}_cloud_connection"
+
+
 # Endless Shower's zone clocks, saved so a Home Assistant restart mid-shower does not lose
 # them — see "Carrying a zone's clock across a Home Assistant restart" in
 # `anthem_plus/runtime_cutoff.py`. One small file per config entry in `.storage`, written a

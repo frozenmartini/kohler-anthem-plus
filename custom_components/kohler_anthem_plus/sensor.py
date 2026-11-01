@@ -17,7 +17,10 @@ hex sensor, where a zero reads as data rather than as a broken entity.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import logging
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -25,17 +28,28 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later
+from homeassistant.util import dt as dt_util
 
 from .anthem_plus.models import OutletStateSource, resolve_outlet_source
 from .anthem_plus.valve_hex import encode_word
-from .const import DOMAIN, EXPOSE_CONTROLLER_WATER_STATE
+from .const import (
+    DOMAIN,
+    EXPOSE_CONTROLLER_WATER_STATE,
+    REACHABILITY_FRESH_SECONDS,
+    cloud_connection_unique_id,
+    valve_reachability_unique_id,
+)
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
 from .light_board import entry as board_entry
 from .light_board import sensor as board_sensor
+
+_LOGGER = logging.getLogger(__name__)
 
 # The four states the valve can be in, in priority order. "Warming Up" outranks "Water
 # Running" because warmup does run water — reporting it as an ordinary shower would hide
@@ -67,9 +81,13 @@ async def async_setup_entry(
 
     # One set per valve — each is its own device with its own state and layout.
     for valve in coordinator.valves:
+        _async_adopt_reachability_row(hass, entry, valve)
         entities += [
             ValveStatusSensor(coordinator, valve),
             ValveLastUpdateSensor(coordinator, valve),
+            # CLOUD CONNECTION WATCH. Created for every valve, including on valve-only
+            # accounts — the quiet-interval trigger needs no controller.
+            ValveReachableOnlineSensor(coordinator, valve),
             ValveConnectionLastCheckedSensor(coordinator, valve),
             ValveHexSensor(coordinator, valve, 1),
             OutletMaxRunTimeSensor(coordinator, valve, 1),
@@ -223,10 +241,191 @@ class ValveLastUpdateSensor(ValveDiagnosticSensor):
         return datetime.fromtimestamp(state.last_update, tz=timezone.utc)
 
 
+def _async_adopt_reachability_row(hass: HomeAssistant, entry: ConfigEntry, valve: Valve) -> None:
+    """Move the retired "Valve Reachable Online" binary sensor's registry row to the text sensor.
+
+    Until 2026-10-31 it was a connectivity binary sensor, `<device id>_cloud_connection`.
+    A sensor cannot take over a binary sensor's row, so the old row is removed and the new
+    one created in its image: the same object id (only the domain changes, `binary_sensor.`
+    becomes `sensor.`), and the owner's choices on it — hidden, disabled, name, area.
+
+    Looked up by exact unique id, never by suffix: the controller's "System Controller
+    Reachable" binary sensor is also `<its device id>_cloud_connection` and stays.
+
+    The new row is created with its own name (`has_entity_name`, `original_name`): Home
+    Assistant refuses an area on an entity with no name of its own. Nothing here may stop
+    the platform loading, so a failure is logged and the sensor is created fresh instead.
+    """
+    registry = er.async_get(hass)
+    old_id = registry.async_get_entity_id("binary_sensor", DOMAIN, cloud_connection_unique_id(valve.device_id))
+    old = registry.async_get(old_id) if old_id else None
+    if old is None:
+        return
+    try:
+        registry.async_remove(old.entity_id)
+        new = registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            valve_reachability_unique_id(valve.device_id),
+            config_entry=entry,
+            device_id=old.device_id,
+            suggested_object_id=split_entity_id(old.entity_id)[1],
+            disabled_by=old.disabled_by,
+            hidden_by=old.hidden_by,
+            has_entity_name=True,
+            original_name=ValveReachableOnlineSensor._attr_name,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        )
+        # `async_get_or_create` turns `disabled_by=None` into integration-disabled when the
+        # entry has "Enable newly added entities" off, so the owner's enabled sensor would
+        # come back disabled — and its device's 3-hour quiet check with it. Set it back.
+        changes: dict[str, Any] = {}
+        if new.disabled_by != old.disabled_by:
+            changes["disabled_by"] = old.disabled_by
+        if old.name:
+            changes["name"] = old.name
+        if old.area_id:
+            changes["area_id"] = old.area_id
+        if changes:
+            registry.async_update_entity(new.entity_id, **changes)
+    except Exception:  # noqa: BLE001 - the sensors must load whatever the registry says
+        _LOGGER.warning(
+            "Could not carry %s over to the Valve Reachable Online text sensor; it is "
+            "created fresh",
+            old.entity_id,
+            exc_info=True,
+        )
+
+
+def _clock(stamp: float, now: float) -> tuple[str, float | None]:
+    """A wall time as the reachability text shows it, and when that text next changes.
+
+    `5:51 AM` today; `Oct 30, 5:51 AM` on an earlier day, with the year when it is not this
+    one. A time shown from today goes stale at local midnight, when the date has to be
+    added, so that is returned too.
+    """
+    when = dt_util.as_local(datetime.fromtimestamp(stamp, timezone.utc))
+    today = dt_util.as_local(datetime.fromtimestamp(now, timezone.utc)).date()
+    text = f"{when.hour % 12 or 12}:{when.minute:02d} {'AM' if when.hour < 12 else 'PM'}"
+    if when.date() == today:
+        return text, dt_util.start_of_local_day(today + timedelta(days=1)).timestamp()
+    day = f"{when:%b} {when.day}" + (f" {when.year}" if when.year != today.year else "")
+    return f"{day}, {text}", None
+
+
+def reachability_text(watch: Any, now: float) -> tuple[str | None, float | None]:
+    """The "Valve Reachable Online" state, and the wall time it next changes by itself.
+
+    Owner's design, 2026-10-31. "Heard" is the valve's own message, or a check that found
+    it Connected with a complete record (`CloudConnectionWatch.heard_at`):
+
+    * heard within `REACHABILITY_FRESH_SECONDS`: `Connected`;
+    * longer ago, still Connected: `Connected, last checked 5:51 AM` — a quiet valve is
+      still reachable, so the first word stays;
+    * the cloud says Disconnected: `Disconnected, last heard 5:51 AM`;
+    * Connected over a blank record, nothing heard since: `Reconnected, waiting for
+      shower` — the valve's next message fills the record (`Valve.note_blank_record`).
+
+    None before the first answer, which Home Assistant shows as unknown.
+    """
+    if watch is None or watch.connected is None:
+        return None, None
+    heard = watch.heard_at
+    if watch.connected is False:
+        if heard is None:
+            return "Disconnected", None
+        text, changes = _clock(heard, now)
+        return f"Disconnected, last heard {text}", changes
+    if watch.blank_waiting:
+        return "Reconnected, waiting for shower", None
+    if heard is None or now < heard + REACHABILITY_FRESH_SECONDS:
+        return "Connected", None if heard is None else heard + REACHABILITY_FRESH_SECONDS
+    text, changes = _clock(heard, now)
+    return f"Connected, last checked {text}", changes
+
+
+class ValveReachableOnlineSensor(KohlerValveEntity, SensorEntity):
+    """The valve's reachability as text: whether it is connected, and since when it was heard.
+
+    Replaced the connectivity binary sensor of the same name on 2026-10-31, owner's
+    decision: an on/off verdict renewed only by three-hourly checks read `Connected`
+    through four hours in which no command could reach the valve. See `reachability_text`
+    for the states; the `reachable` attribute keeps the plain true/false for automations.
+
+    Enabled and hidden by default; the coordinator owns recovery even if this entity is
+    disabled. API errors keep the last answer, with stale/error attributes.
+    """
+
+    _attr_name = "Valve Reachable Online"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_visible_default = False
+    _attr_entity_registry_enabled_default = True
+
+    def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve) -> None:
+        super().__init__(coordinator, valve)
+        self._attr_unique_id = valve_reachability_unique_id(self._device_id)
+        self._change_cancel = None
+
+    @property
+    def available(self) -> bool:
+        # Not the base class's `commandable` gate: an unreachable valve is exactly when this
+        # entity has something to say.
+        return not self.coordinator._closing
+
+    @property
+    def native_value(self) -> str | None:
+        return reachability_text(self._valve.cloud_watch, time.time())[0]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The plain verdict, when last heard, and the check's evidence and freshness."""
+        watch = self._valve.cloud_watch
+        if watch is None:
+            return {}
+        heard = watch.heard_at
+        return {
+            "reachable": watch.connected,
+            "last_heard": None if heard is None else datetime.fromtimestamp(heard, timezone.utc).isoformat(),
+            **watch.attributes,
+        }
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._arm_change()
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._cancel_change()
+        await super().async_will_remove_from_hass()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._arm_change()
+        super()._handle_coordinator_update()
+
+    def _cancel_change(self) -> None:
+        if self._change_cancel is not None:
+            self._change_cancel()
+            self._change_cancel = None
+
+    def _arm_change(self) -> None:
+        """Wake when the text changes with no message: the one-hour mark, or midnight."""
+        self._cancel_change()
+        now = time.time()
+        changes = reachability_text(self._valve.cloud_watch, now)[1]
+        if changes is not None:
+            self._change_cancel = async_call_later(self.hass, max(changes - now, 1.0), self._changed)
+
+    @callback
+    def _changed(self, _now: Any) -> None:
+        self._change_cancel = None
+        self._arm_change()
+        self.async_write_ha_state()
+
+
 class ValveConnectionLastCheckedSensor(ValveDiagnosticSensor):
     """When the valve's cloud reachability was last verified.
 
-    The companion to ``binary_sensor`` "Valve Reachable Online", answering the one thing
+    The companion to "Valve Reachable Online", answering the one thing
     that entity cannot: whether its verdict is fresh. ``last_changed`` will not do — it
     moves when reachable/unreachable flips, not when a check ran, so a stable verdict looks
     hours old however recently it was confirmed.
@@ -248,7 +447,7 @@ class ValveConnectionLastCheckedSensor(ValveDiagnosticSensor):
 
     @property
     def available(self) -> bool:
-        # Deliberately not the base class's `operational` gate: an unreachable device is
+        # Deliberately not the base class's `commandable` gate: an unreachable device is
         # exactly when the time of the last check matters, and the base would take this
         # entity unavailable at that moment. Same reasoning as the reachability sensor.
         return not self.coordinator._closing
@@ -284,6 +483,10 @@ class ValveHexSensor(ValveDiagnosticSensor):
     looked right in every ordinary shower and produced nonsense at the edges — a 0 °C
     "full cold" setpoint, which the hardware genuinely accepts, rendered its temperature
     byte as ``-100``. So the truncation above is a slice of `raw`, never a re-encode.
+
+    Over a blank cloud record it still shows the held word, temperature included, while the
+    zone's temperature is unknown (`GcsState.unknown_temperatures`); `temperature_known` says
+    which. See `Valve.note_blank_record`.
     """
 
     _attr_icon = "mdi:hexadecimal"
@@ -329,6 +532,7 @@ class ValveHexSensor(ValveDiagnosticSensor):
             return {}
         return {
             "temperature_celsius": word.temperature_celsius,
+            "temperature_known": self._state.zone_temperature(self._zone) is not None,
             "flow_percent": word.flow_percent,
             # `flow_percent` is reported exactly as the word carries it — this sensor's job
             # is to be faithful to the raw word — but on an **idle** valve that number is not
