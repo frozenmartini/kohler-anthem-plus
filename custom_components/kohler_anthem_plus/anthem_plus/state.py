@@ -14,6 +14,7 @@ captured payloads.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Container
@@ -184,8 +185,15 @@ def outlet_limits_from_settings(payload: Any) -> dict[int, OutletLimits]:
             low, high = _flow("minimumFlowrate"), _flow("maximumFlowrate")
             if low is None or high is None:
                 continue
+            try:
+                default_temperature: float | None = float(str(entry.get("defaultOutletTemperature")))
+            except (TypeError, ValueError):
+                default_temperature = None
+            if default_temperature is not None and not math.isfinite(default_temperature):
+                # "nan" and "inf" parse, but no command can carry them: fall back to 38.0.
+                default_temperature = None
             limits[outlet_id] = OutletLimits(
-                outlet_id, low, high, run_time, _flow("defaultFlowrate")
+                outlet_id, low, high, run_time, _flow("defaultFlowrate"), default_temperature
             )
     return limits
 
@@ -220,6 +228,10 @@ class OutletLimits:
     # a flow entity would have to be bounded by. Cheap to record now, impossible to
     # reconstruct retroactively.
     default_flow_byte: int | None = None
+    # The outlet's default temperature in °C, from `defaultOutletTemperature` — the default
+    # the Konnect app sets ("37.7" over REST, "377" tenths over MQTT; 2026-10-29). What a
+    # command sends for a zone whose temperature is unknown — see `zone_default_temperature`.
+    default_temperature_celsius: float | None = None
 
 
 @dataclass(frozen=True)
@@ -297,6 +309,13 @@ class GcsState:
     # MQTT one outlet per message, unprompted, so this fills in gradually and may stay
     # partial — every reader must tolerate a missing entry.
     outlet_limits: dict[int, OutletLimits] = field(default_factory=dict)
+    # Zones whose word is held but whose temperature is not known: set when Kohler's cloud
+    # answers with a blank record, cleared by the next word the valve reports for them.
+    # See `Valve.note_blank_record`.
+    unknown_temperatures: set[int] = field(default_factory=set)
+    # The zones the last status message reported in full. `Valve.handle_envelope` clears it
+    # before each message and records the zones it names (`Valve.note_valve_report`).
+    reported_zones: set[int] = field(default_factory=set)
 
     def _flags(self, *, flowing: bool) -> list[bool]:
         words = {1: self.valve1, 2: self.valve2}
@@ -556,11 +575,38 @@ class GcsState:
                 default_flow: int | None = int(str(attribute.get("defaultFlowRate")))
             except (TypeError, ValueError):
                 default_flow = None
-            limits = OutletLimits(outlet_id, low, high, run_time, default_flow)
+            try:
+                # Tenths of °C on the wire, where REST gives °C.
+                default_temperature: float | None = int(str(attribute.get("defaultOutletTemperature"))) / 10
+            except (TypeError, ValueError):
+                # An announcement without it keeps the default the settings read gave.
+                previous = self.outlet_limits.get(outlet_id)
+                default_temperature = previous.default_temperature_celsius if previous is not None else None
+            limits = OutletLimits(outlet_id, low, high, run_time, default_flow, default_temperature)
             if self.outlet_limits.get(outlet_id) != limits:
                 self.outlet_limits[outlet_id] = limits
                 changed = True
         return changed
+
+    def zone_temperature(self, zone: int) -> float | None:
+        """The zone's temperature in °C, or None when it is not known."""
+        word = self.valve1 if zone == 1 else self.valve2
+        if word is None or zone in self.unknown_temperatures:
+            return None
+        return word.temperature_celsius
+
+    def zone_default_temperature(self, zone: int) -> float:
+        """The valve's own default temperature for a zone, in °C, else 38.0.
+
+        From that zone's **first** outlet, like `zone_flow_limits`. The Konnect app sets
+        the same default on every outlet and sends it when it knows nothing better; on
+        2026-10-31 it ran a shower at exactly this value (37.7 °C) against a blank record.
+        """
+        first_outlet = 1 if zone == 1 else self.model.outlets_in_zone(1) + 1
+        limits = self.outlet_limits.get(first_outlet - 1)
+        if limits is None or limits.default_temperature_celsius is None:
+            return 38.0
+        return limits.default_temperature_celsius
 
     def zone_flow_limits(self, zone: int) -> tuple[int, int]:
         """Flow bounds for a zone as **byte** values, falling back to the constants.
@@ -631,14 +677,19 @@ class GcsState:
             _LOGGER.debug("Undecodable primaryValve1 in %s", envelope.code)
             return False
         valve2 = None
+        reported = {1, 2}
         if self.model.uses_valve2:
             try:
                 valve2 = decode_word(str(attribute.get("secondaryValve1") or ""))
             except ValveHexError:
                 valve2 = self.valve2
+                reported = {1}
 
-        changed = (valve1, valve2) != (self.valve1, self.valve2)
+        self.reported_zones = set(reported)
+        unknown = self.unknown_temperatures - reported
+        changed = (valve1, valve2) != (self.valve1, self.valve2) or unknown != self.unknown_temperatures
         self.valve1, self.valve2 = valve1, valve2
+        self.unknown_temperatures = unknown
         if (volume := attribute.get("totalVolume")) is not None:
             changed |= volume != self.total_volume
             self.total_volume = volume
@@ -701,6 +752,8 @@ class GcsState:
                 self.valve1 = word
             elif self.model.uses_valve2:
                 self.valve2 = word
+
+        self.unknown_temperatures.clear()
 
         warm = state.get("warmUpState") or {}
         self.warmup_mode = warm.get("warmUp") or self.warmup_mode

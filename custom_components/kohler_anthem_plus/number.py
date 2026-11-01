@@ -120,14 +120,11 @@ class ZoneTemperatureNumber(ZoneNumberBase):
 
     @property
     def native_value(self) -> float | None:
-        word = self._word
-        if word is None:
+        # None also while the cloud's record is blank — see `Valve.note_blank_record`.
+        celsius = self._state.zone_temperature(self._zone) if self._state is not None else None
+        if celsius is None:
             return None
-        return round(
-            celsius_to_unit(
-                word.temperature_celsius, self.coordinator.temperature_unit
-            )
-        )
+        return round(celsius_to_unit(celsius, self.coordinator.temperature_unit))
 
     async def async_set_native_value(self, value: float) -> None:
         key = "zone1_temperature" if self._zone == 1 else "zone2_temperature"

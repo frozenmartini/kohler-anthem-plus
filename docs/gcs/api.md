@@ -328,11 +328,65 @@ both are leaked memory or an uptime counter; see
 [`valve_hex.md`](valve_hex.md#totalflow-and-totalvolume-are-not-water-usage--settled-2026-10-26).
 Real usage is [`gcs-usage`](#gcs-usage--per-period-water-usage-the-series-behind-the-apps-chart).
 
-**`gcs-state` carries `connectionState` but no `lastConnected`:** no capture of it has ever
-shown one. The valve's `lastConnected` is in **`gcsadvancestate`**, a top-level sibling of
-`connectionState` there, in Unix seconds (`1790152670` = 2026-09-23 08:37:50Z in the fw-2.88
-snapshot). The controller's `hub-state` has the same pair. The two endpoints are both keyed
-by the valve's own device id, so read `gcsadvancestate` when a "last seen" time is wanted.
+**Top-level fields beside `state`.** Reads taken on 2026-10-31 carry, besides
+`connectionState`: `createdTimestamp`, `lastConnected` and `lastDisConnected` (Unix seconds),
+`lastUpdatedSource`, `deviceConnectionEventSequenceNumber`, `eTag`, `ioTHub` and `sku`. Earlier
+notes here said `gcs-state` has no `lastConnected`; the earlier captures were trimmed to
+`state` + `connectionState`, so that was never shown either way. `gcsadvancestate` carries
+the same top-level fields (`1790152670` = 2026-09-23 08:37:50Z in the fw-2.88 snapshot), and
+the controller's `hub-state` has the `connectionState` / `lastConnected` pair.
+
+- `lastUpdatedSource` reads `"Heartbeat"` in every valve record seen, healthy ones
+  included, so on its own it says nothing about a fault.
+- `lastConnected` advances with the valve's heartbeat: 15 minutes apart on 2026-09-23,
+  exactly 60 minutes apart in two reads on 2026-10-31 (which a 15-minute heartbeat also fits).
+- `createdTimestamp` is when the cloud made this record. It does not move with the heartbeat.
+
+### ⚠️ A blank record: `Connected`, with every state field null (2026-10-31)
+
+Kohler's cloud can answer `connectionState: "Connected"` while every operating field in
+`state` is null — both zones' `temperatureSetpoint`, `flowSetpoint`, `pauseFlag`,
+`out1`–`out3`, plus `warmUpState`, `presetOrExperienceId`, `totalFlow` and `totalVolume` —
+with `ready: "false"`:
+
+```json
+{ "connectionState": "Connected", "lastUpdatedSource": "Heartbeat",
+  "createdTimestamp": 1793450409, "lastConnected": 1793460693, "lastDisConnected": null,
+  "state": { "ready": "false", "presetOrExperienceId": null,
+             "warmUpState": {"warmUp": null, "state": null},
+             "valve1": { "temperatureSetpoint": null, "flowSetpoint": null, "pauseFlag": null,
+                         "out1": null, "out2": null, "out3": null, … },
+             "valve2": { … all null … } } }
+```
+
+Seen once, on the reference install:
+
+| PDT, 2026-10-31 | What |
+|---|---|
+| 05:34:34 | a complete record, read after a 2 s break in this integration's MQTT stream |
+| 05:40:09 | `createdTimestamp`: the cloud made a new record for the valve |
+| 05:51:34 | the record read blank after another 2 s stream break, and stayed blank |
+| 08:35, 09:38 | two more reads: blank, same `createdTimestamp`, same `deviceConnectionEventSequenceNumber`; only the heartbeat fields moved |
+| 09:47:53 | the shower was started from the Konnect app; the valve answered with `GCS_SOLO_STS` |
+| 09:49:30 | the **same** record (same `createdTimestamp` and sequence number) now held the valve's state — `warmUpState.warmUp` still null, `ready` still `"false"` |
+
+So the heartbeat alone never fills the record; **the valve's own status message does**, and
+the valve sends one only when it is used. The cloud never reported the valve `Disconnected`
+(`lastDisConnected` stayed null), so when — or whether — the valve itself dropped off is not
+known. Why the cloud made a new record at 05:40 is not known either.
+
+**The Konnect app is unaffected:** it shows the valve online with its default temperature and
+sends a full `solowritesystem` regardless. It ran the shower at 37.7 °C, the valve's
+`defaultOutletTemperature`. A client that refuses to send until it has a complete state is
+locked out until someone uses the valve another way; this integration was, for four hours,
+until this was handled. What it does now is described in the user guide (*A blank record from Kohler's
+cloud*).
+
+**The default temperature is readable on demand.** `gcsadvancestate`'s
+`setting.valveSettings[].outletConfigurations[]` carries `defaultOutletTemperature` per outlet
+in **°C** (`"37.7"`); the MQTT `READ_GCS_OUTLET_CONFIG_CFG` carries the same in **tenths**
+(`"377"`). Changing the default temperature in the Konnect app rewrites it on all six outlets
+(2026-10-19 to `393`, 2026-10-29 to `377`, each pushed over MQTT).
 
 ### `gcs-configuration` — null on a HUB-attached valve
 

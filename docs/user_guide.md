@@ -857,15 +857,17 @@ automation:
 ```
 
 **Alert if the valve drops off Kohler's cloud** — a different fault, and the one that needs
-you to go and unplug something.
+you to go and unplug something. `Valve Reachable Online` is a text sensor; its `reachable`
+attribute carries the plain true/false to trigger on.
 
 ```yaml
 automation:
   - alias: Anthem valve offline
     triggers:
       - trigger: state
-        entity_id: binary_sensor.anthem_valve_cloud_connection
-        to: "off"
+        entity_id: sensor.anthem_valve_cloud_connection
+        attribute: reachable
+        to: false
     actions:
       - action: persistent_notification.create
         data:
@@ -875,7 +877,7 @@ automation:
 ```
 
 ⚠️ **Do not trigger on `unknown`.** That state means the check has not run yet — usually just
-after a restart — not that anything is wrong.
+after a restart — not that anything is wrong. The same goes for the attribute being empty.
 
 ## Troubleshooting
 
@@ -892,17 +894,47 @@ not prove the others are working.
 | Diagnostic | Default | Meaning |
 |---|---|---|
 | MQTT Connection (both devices) | Enabled, hidden | Our shared push subscription is connected |
-| Valve Reachable Online | Enabled, hidden | Cloud or this valve's own MQTT reports it reachable |
+| Valve Reachable Online | Enabled, hidden | Text: whether the valve is reachable, and when it was last heard from — see below |
 | System Controller Reachable | Enabled, hidden | Cloud/own MQTT, or a successful no-PIN local liveness check |
 | Connection Last Checked (both devices) | Enabled, hidden | When that device's reachability was last verified. A timestamp sensor, so `last_changed` is not needed to read it |
 | Valve Connected to System Controller | Disabled, hidden | The controller's physical valve-port link |
 | Valve 2 Connected to System Controller | Disabled, hidden | Created only after a second physical valve port has actually reported connected; retained thereafter |
 
+**Valve Reachable Online** reads one of these. "Heard from" means the valve's own message, or a
+cloud check that found it connected with its full state; when the valve is quiet, that check
+runs every three hours.
+
+| State | Meaning |
+|---|---|
+| `Connected` | Heard from within the last hour |
+| `Connected, last checked 5:51 AM` | Still reachable, last heard from at that time; the date is added when it was not today |
+| `Reconnected, waiting for shower` | Kohler's cloud has the valve connected but holds no state for it yet (see *A blank record* below). Commands work; the valve's reply to the next one fills the state in |
+| `Disconnected, last heard 5:51 AM` | Kohler's cloud cannot reach the valve. Power-cycle it |
+
+Its `reachable` attribute is true or false (empty before the first answer), and `last_heard`
+gives the time in full. Before 2026-10-31 this was an on/off sensor. An existing install keeps
+its entity id with `sensor.` in place of `binary_sensor.` (for example
+`sensor.anthem_valve_cloud_connection`), along with its area, name and hidden setting; an
+automation that checked it for `on` or `off` needs the `reachable` attribute instead.
+
 All are diagnostic entities. Their names can change without changing existing unique IDs.
 Disabling a diagnostic does not disable recovery: the coordinator owns the watches.
 
+**Disabling a device's reachability sensor turns off its three-hour check.** With **Valve
+Reachable Online** disabled the valve gets no quiet-hours check; with **System Controller
+Reachable** disabled, the controller gets none. Recovery is unchanged: recovery after an MQTT
+drop, retries during an outage, and the check when the controller reports water on but the
+valve stays silent all still run. The cost is that an outage on a quiet device is no longer
+found within three hours. It is found at the first command instead, which fails as offline
+and then starts recovery. The controller's check also reads its valve-port links, so with
+System Controller Reachable disabled, **Valve Connected to System Controller** (if you
+enabled it) is refreshed only on a reconnect or a recovery. A valve check is one cloud call
+and a controller check two, at most eight a day each and fewer while the device is in use.
+Re-enabling the sensor takes effect at the next three-hour point, with no reload.
+
 Normal operation remains push-driven, with no routine state polling. Three hours without
-a device message triggers one reachability check; silence itself never means offline.
+a device message triggers one reachability check (unless its reachability sensor is disabled,
+above); silence itself never means offline.
 A controller reporting water ON without a valve message for a minute can also trigger a
 valve check (healthy contradiction checks have a 30-minute cooldown).
 
@@ -931,13 +963,37 @@ working does not imply the other.
 | What happened | MQTT Connection | Reachable Online | Logged |
 |---|---|---|---|
 | **Home Assistant restarted**, or the integration reloaded | Reconnects within seconds | Re-verified within seconds; `Connection Last Checked` moves to now | **Nothing.** Nothing was lost, so nothing is announced |
-| **Your internet, or Kohler's cloud, is unreachable** | Off, account-wide | Last answer preserved with `stale` / `last_error` | `Kohler cloud is not responding; it will be retried automatically`, and `Kohler MQTT disconnected; reconnecting`. One each on return |
-| **One device loses power**, or otherwise stops reporting to Kohler | Unaffected — still connected | Off for that device only; the other device is untouched | `Kohler <valve\|controller> <id> is unreachable through the cloud`, and `connectivity recovered` when it returns |
+| **Your internet, or Kohler's cloud, is unreachable** | Off, account-wide | Last answer preserved with `stale` / `last_error`; the valve's moves to `Connected, last checked <time>` after an hour | `Kohler cloud is not responding; it will be retried automatically`, and `Kohler MQTT disconnected; reconnecting`. One each on return |
+| **One device loses power**, or otherwise stops reporting to Kohler | Unaffected — still connected | That device only: the valve's reads `Disconnected, last heard <time>`, the controller's is off; the other device is untouched | `Kohler <valve\|controller> <id> is unreachable through the cloud`, and `connectivity recovered` when it returns |
 
 So: **everything unavailable at once is your side or Kohler's; one device unavailable is that
 device.** Controls and operational readings go unavailable in both outage cases; diagnostic
 answers and Home Assistant-owned preferences stay readable, which is why the table above is
 still worth looking at during an outage.
+
+**A blank record from Kohler's cloud.** Kohler's cloud can say the valve is connected while
+holding a fresh record for it with every state field empty — seen once, after a short
+reconnect, and it stayed empty until the valve was next used. The valve stays usable through
+it: commands go through, its readings stay available, and the valve's answer to the first
+command fills its state back in.
+
+What the valve itself last reported wins over the blank record. A zone keeps what Home
+Assistant last saw — from the valve's own status message, or from the last complete read of
+Kohler's cloud — when little can have been missed since: the cloud never reported the valve
+offline, the new record was made within 10 minutes of it (or before the valve's report, which
+is then the newer of the two), and Home Assistant's own connection to Kohler was down for no
+more than 10 minutes in total. Otherwise that zone reads unknown, and a command treats it as
+closed. A zone the valve reported keeps its temperature; any other
+zone's temperature reads unknown, and a command that has to send one uses the valve's own
+default temperature — the one you set in the Konnect app, which is what the app sends too.
+
+While the outlets are unknown, a warm-up change is refused, since Home Assistant cannot tell
+whether a shower is running. The Warm-up selector itself reads unavailable until the valve
+reports its warm-up mode. Warm-up restore and the Endless Shower restart wait until the state
+is complete again; a custom shower set to keep running after warm-up does not resume itself
+over a blank record. The log says `Kohler's cloud holds a blank record for it` once per
+record, and `Valve Reachable Online` reads `Reconnected, waiting for shower` until the valve
+reports.
 
 `Connection Last Checked` is what tells a *stale* answer from a *current* one. `Reachable
 Online` holds its last answer through a failed check rather than flipping to "unreachable" on

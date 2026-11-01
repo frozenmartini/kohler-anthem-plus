@@ -19,6 +19,7 @@ from .const import CLOUD_CHECK_COOLDOWN_SECONDS, CLOUD_CHECK_PAIR_WINDOW_SECONDS
 
 _LOGGER = logging.getLogger(__name__)
 CONNECTED = "connected"
+_NO_RECORD = object()
 
 
 def _utc_iso(stamp: float | None) -> str | None:
@@ -49,6 +50,26 @@ class CloudConnectionWatch:
         self.warmup_ready = False
         self.favorite_ready = False
         self.needs_reseed = True
+        # Per zone, when we last held its complete state: a complete reconcile sets every
+        # zone, the valve's own status message the zones it reports. Each entry is
+        # `(wall time, the coordinator's stream-down total then, from the valve)`. A
+        # Disconnected clears them all. Valves only; see `Valve._blank_record_kept_zones`.
+        self.zone_basis: dict[int, tuple[float, float, bool]] = {}
+        # Connected, but the cloud's record holds no state for the device. Valves only; see
+        # `Valve.note_blank_record`.
+        self.blank_record = False
+        # For the reachability text only (`sensor.reachability_text`), wall times: when the
+        # device was last heard from — its own message, or a check finding it Connected with
+        # a complete state — and when a check first found its current record blank, cleared
+        # by a complete one. A blank episode is one record, known by Kohler's
+        # `createdTimestamp`: re-reads of it keep `blank_since`, a new record restarts it.
+        # `_message_at` is the device's own last message, and `_blank_answered` says it has
+        # spoken in this episode. Unlike `blank_record`, these never gate a command.
+        self.heard_at: float | None = None
+        self._message_at: float | None = None
+        self.blank_since: float | None = None
+        self._blank_record_id: Any = _NO_RECORD
+        self._blank_answered = False
         self._outage_reported = False
         self.hostname: str | None = None
         self.links: dict[int, bool | None] = {1: None}
@@ -73,15 +94,39 @@ class CloudConnectionWatch:
             return True
         return self._connected
 
-    @property
-    def operational(self) -> bool:
+    def _ready(self, *, blank_ok: bool) -> bool:
         stream = self._coordinator.stream
         return bool(
             not self._stopped and not self._auth_blocked
             and stream and stream.connected and self._connected is True
-            and not self._stale and self.state_ready
+            and not self._stale and (self.state_ready or (blank_ok and self.blank_record))
             and getattr(self._coordinator.client, "cloud_available", True)
         )
+
+    @property
+    def operational(self) -> bool:
+        """Connected with a complete current state: what automatic writes wait for."""
+        return self._ready(blank_ok=False)
+
+    @property
+    def commandable(self) -> bool:
+        """What a user's command needs: operational, or connected over a blank record.
+
+        See `Valve.note_blank_record` — the valve's answer to the command is what fills
+        the record in.
+        """
+        return self._ready(blank_ok=True)
+
+    @property
+    def blank_waiting(self) -> bool:
+        """Connected over a blank record, with nothing heard from the device since it was made.
+
+        A valve message ends it at once, and so does one that came after the record was
+        made but before a check read it: the check the valve's return forces is the usual
+        first blank read. A trailing blank read of Kohler's lagging record does not bring it
+        back. Kept as a flag rather than an order of wall times, which a clock step can swap.
+        """
+        return self._connected is True and self.blank_since is not None and not self._blank_answered
 
     @property
     def last_checked_at(self) -> datetime | None:
@@ -132,6 +177,7 @@ class CloudConnectionWatch:
 
     def _invalidate(self, reason: str) -> None:
         self.state_ready = False
+        self.blank_record = False
         self.warmup_ready = False
         self.favorite_ready = False
         self.needs_reseed = True
@@ -161,6 +207,9 @@ class CloudConnectionWatch:
         first = self._connected is not False
         self._generation += 1
         self._connected = False
+        self.zone_basis.clear()
+        self.blank_since = None
+        self._blank_record_id = _NO_RECORD
         self._reported = "Disconnected"
         self._stale = False
         self._last_error = None
@@ -186,6 +235,8 @@ class CloudConnectionWatch:
         self._last_error = None
         self._trigger = "mqtt"
         self._checked_at = time.time()
+        self.heard_at = self._message_at = self._checked_at
+        self._blank_answered = True
         self._arm_quiet_timer()
         if returning:
             self.journal("device_returned", source="mqtt")
@@ -228,10 +279,30 @@ class CloudConnectionWatch:
 
     @callback
     def _quiet_elapsed(self, _now: Any) -> None:
+        # Always re-armed, so re-enabling a disabled reachability sensor takes effect at the
+        # next 3-hour point. Only this timed check is skipped; every event-driven check
+        # (MQTT recovery, outage retries, the controller-ON/valve-silent pair) is recovery.
         self._quiet_cancel = None
-        if self._retry_cancel is None:
-            self._request_check(f"three hours without a {self._device_label} message")
-        self._arm_quiet_timer()
+        try:
+            if self._retry_cancel is None:
+                if self._quiet_check_enabled():
+                    self._request_check(f"three hours without a {self._device_label} message")
+                else:
+                    self.journal("quiet_check_skipped", reason="reachability sensor disabled")
+        finally:
+            self._arm_quiet_timer()
+
+    def _quiet_check_enabled(self) -> bool:
+        """False when this device's reachability sensor is disabled (the coordinator asks the registry).
+
+        A failed lookup counts as enabled: the check runs, as it would with no sensor at all.
+        """
+        enabled = getattr(self._coordinator, "reachability_sensor_enabled", None)
+        try:
+            return enabled is None or enabled(self._device)
+        except Exception as err:  # noqa: BLE001 - never lose the check to a registry fault
+            self.journal("quiet_check_lookup_failed", error=error_label(err))
+            return True
 
     def _schedule_retry(self) -> None:
         if self._stopped or self._auth_blocked or self._retry_cancel:
@@ -319,6 +390,7 @@ class CloudConnectionWatch:
                 self.journal("check_superseded", reason="newer device evidence")
                 return
             self.note_rest_payload(payload, trigger, notify=False)
+            self.note_record_answer(payload)
             if self._connected is True and self.needs_reseed:
                 apply = getattr(self._coordinator, "async_reconcile_device", None)
                 if apply:
@@ -397,6 +469,44 @@ class CloudConnectionWatch:
             self._last_error = None
         if notify:
             self._notify()
+
+    def note_record_answer(self, payload: Any) -> None:
+        """Judge a Connected cloud answer for the reachability text: heard, blank or neither.
+
+        Run after `note_rest_payload`, on every check and on the reconnect seed, whether or
+        not a reconcile follows: a quiet check with nothing to reseed still decides whether
+        the device counts as heard from.
+
+        A blank answer starts an episode only for a record not already seen blank. Kohler's
+        record lags the valve, so the read just after a valve message can still be blank:
+        that is the same record, and must not read as "waiting" when the valve has spoken.
+        A new record (a new `createdTimestamp`) means the cloud lost the state again; it
+        counts as answered already when the device sent a message after the record was made —
+        Kohler's clock against ours, a few seconds apart at most. The episode test needs
+        `createdTimestamp`: every record seen so far carries it.
+
+        The warm-up read-back and the warm-up mode recovery are left out on purpose: the
+        valve's own warm-up echo is what counts as heard there (owner, 2026-10-31).
+        """
+        if self._connected is not True or self._stale:
+            return
+        judge = getattr(self._coordinator, "record_kind", None)
+        kind = judge(self._device, payload) if judge else None
+        if kind == "blank":
+            record = payload.get("createdTimestamp")
+            if record != self._blank_record_id or self.blank_since is None:
+                self._blank_record_id = record
+                self.blank_since = self._checked_at
+                self._blank_answered = (
+                    self._message_at is not None and isinstance(record, (int, float))
+                    and not isinstance(record, bool) and self._message_at >= record
+                )
+            return
+        if kind == "complete":
+            self.heard_at = self._checked_at
+        # Complete or partly filled: the record has the valve's state again, or some of it.
+        self.blank_since = None
+        self._blank_record_id = _NO_RECORD
 
     async def async_read_links(self) -> None:
         generation = self._generation

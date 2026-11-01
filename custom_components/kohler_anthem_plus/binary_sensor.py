@@ -28,7 +28,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .anthem_plus.models import OutletStateSource, resolve_outlet_source
-from .const import DOMAIN, EXPOSE_CONTROLLER_WATER_STATE
+from .const import DOMAIN, EXPOSE_CONTROLLER_WATER_STATE, cloud_connection_unique_id
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
 
@@ -47,10 +47,8 @@ async def async_setup_entry(
         entities += [
             ValveAtTemperatureSensor(coordinator, valve),
             MqttConnectionSensor(coordinator, valve),
-            # CLOUD CONNECTION WATCH. Created for every valve, including on valve-only
-            # accounts — the quiet-interval trigger needs no controller. On an account
-            # that also has one, the contradiction trigger wires itself up as well.
-            ValveCloudConnectionSensor(coordinator, valve),
+            # "Valve Reachable Online" was a binary sensor here until 2026-10-31; it is a
+            # text sensor now (`sensor.ValveReachableOnlineSensor`).
             ValvePresetActiveSensor(coordinator, valve),
         ]
         # One per zone the model actually has. A single-zone valve must not get a "Zone 2"
@@ -228,40 +226,6 @@ class MqttConnectionSensor(MqttConnectionMixin, ValveDiagnosticBinarySensor):
         self._attr_unique_id = f"{self._device_id}_mqtt_connection"
 
 
-class ValveCloudConnectionSensor(KohlerValveEntity, BinarySensorEntity):
-    """The valve's last reachability answer, independent of account transport.
-
-    Enabled and hidden by default; existing registry choices remain unchanged. The
-    coordinator owns recovery even if this entity is disabled. API errors preserve the
-    last answer with stale/error attributes; before any answer the state is unknown.
-    """
-
-    _attr_name = "Valve Reachable Online"
-    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_entity_registry_visible_default = False
-    _attr_entity_registry_enabled_default = True
-
-    @property
-    def available(self) -> bool:
-        return not self.coordinator._closing
-
-    def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve) -> None:
-        super().__init__(coordinator, valve)
-        self._attr_unique_id = f"{self._device_id}_cloud_connection"
-
-    @property
-    def is_on(self) -> bool | None:
-        watch = self._valve.cloud_watch
-        return None if watch is None else watch.connected
-
-    @property
-    def extra_state_attributes(self) -> dict[str, object]:
-        """Last evidence source, freshness, safe error and scheduled retry."""
-        watch = self._valve.cloud_watch
-        return {} if watch is None else watch.attributes
-
-
 class ControllerDiagnosticBinarySensor(KohlerControllerEntity, BinarySensorEntity):
     """Base for controller diagnostics: hidden unless deliberately enabled."""
 
@@ -307,7 +271,7 @@ class ControllerCloudConnectionSensor(KohlerControllerEntity, BinarySensorEntity
         self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller
     ) -> None:
         super().__init__(coordinator, controller)
-        self._attr_unique_id = f"{self._device_id}_cloud_connection"
+        self._attr_unique_id = cloud_connection_unique_id(self._device_id)
 
     @property
     def is_on(self) -> bool | None:
