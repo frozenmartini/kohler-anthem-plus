@@ -699,9 +699,10 @@ class ControllerReportLogSwitch(_ReportLogSwitch, KohlerControllerEntity):
 class _WaterUsageSwitch(SwitchEntity):
     """One of a device's two "Water usage" switches. Off by default; see `water_usage.py`.
 
-    **Water usage** reads this device's usage history 2 min 30 s after each shower ends;
-    **Water usage daily** reads it at 00:05 UTC for the day that just closed. Each one writes
-    the device's water and shower time into its own two statistics, and adds its water to the
+    **Water usage** reads this device's usage history 2 min 30 s after each shower ends, and at
+    00:05 UTC adds what of the closed day it had not counted; **Water usage daily** writes each
+    closed UTC day whole at 00:05 UTC, the last 14 when it is turned on. Each one writes the
+    device's water and shower time into its own two statistics, and adds its water to the
     Energy dashboard when turned on. Both off: no request is made.
 
     The state lives in the entry's options (`CONF_WATER_USAGE`), reload-ignored, so a toggle
@@ -738,10 +739,11 @@ class _WaterUsageSwitch(SwitchEntity):
         device = None if usage is None else usage.devices.get(self._device_id)
         if device is None:
             return {}
+        daily = f"{WATER_USAGE_DAILY_HOUR:02d}:{WATER_USAGE_DAILY_MINUTE:02d} UTC"
         reads = (
-            f"{int(WATER_USAGE_READ_DELAY_SECONDS)} s after each shower"
+            f"{int(WATER_USAGE_READ_DELAY_SECONDS)} s after each shower, and {daily} for the closed day"
             if self._which == PER_SHOWER
-            else f"{WATER_USAGE_DAILY_HOUR:02d}:{WATER_USAGE_DAILY_MINUTE:02d} UTC"
+            else daily
         )
         return {
             "reads": reads,
