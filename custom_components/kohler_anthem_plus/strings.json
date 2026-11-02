@@ -54,6 +54,34 @@
     },
     "flow_title": "{name}"
   },
+  "config_subentries": {
+    "zigbee_anthema_board": {
+      "entry_type": "Zigbee Anthema board",
+      "initiate_flow": {
+        "user": "Add Zigbee Anthema board"
+      },
+      "step": {
+        "user": {
+          "title": "Add a Zigbee Anthema board",
+          "description": "A **Zigbee Anthema board** turns your Kohler Anthem+ touchscreen into a **3-way switch** for Home Assistant:\n\n- **Lights:** control your lights' on/off, brightness and color from the touchscreen.\n- **Shortcut:** run an automation, or switch any other device on and off.\n\n![M5Stack NanoC6]({photo_url})\n\nIt runs on an **M5Stack NanoC6**, about US$6. [Buy one from M5Stack]({buy_url})\n\n**You need** a USB-C data cable, a computer with Chrome or Firefox v.151+, and your 2.4 GHz Wi-Fi.{browser}",
+          "submit": "Start"
+        },
+        "install": {
+          "title": "Install the firmware",
+          "description": "[Open the install page]({install_url}). It opens in a new tab.\n\n1. Plug the board into the computer.\n2. Press **Install** and pick the board's port.\n3. When it asks, enter your Wi-Fi name and password.\n\nWhen the page says the board is on Wi-Fi, come back here and press **Next**.",
+          "submit": "Next"
+        },
+        "pair": {
+          "title": "Pair it with Kohler Anthem+",
+          "description": "In Kohler Anthem+'s web page, choose to add a light and scan this code. Any QR code starts the scan.\n\n![Pairing QR code]({qr_url})\n\n1. Pair **one board at a time**.\n2. Unplug the board and plug it back in. It joins after a few tries.\n3. Save it into a **group of its own**.\n\n**Never save a light that is already listed.** That removes every light and resets your presets and icons.",
+          "submit": "Next"
+        }
+      },
+      "abort": {
+        "next_steps": "**Almost done.** Home Assistant finds the board on your network by itself. Look under **Discovered** on this page, press **Add**, then **Submit**.\n\nDo it within 10 minutes of plugging the board in. Later than that, press the board's button once to give it another 10 minutes."
+      }
+    }
+  },
   "options": {
     "step": {
       "init": {

@@ -10,6 +10,9 @@ Two steps:
    the dropdown only appears when detection fails. A model is required even on a HUB-only
    account because the HUB's per-zone outlet arrays need the same split.
 
+A third piece, not a step: the account entry offers an **Add Zigbee Anthema board** button
+(a subentry type, ``light_board.add_board``) that shows how to get a board and adds nothing.
+
 Only the rotating refresh token is stored, never the password. When the token finally
 expires (B2C allows up to ~90 days) Home Assistant raises a reauth prompt that asks for the
 password again.
@@ -27,6 +30,7 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
 )
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
@@ -67,6 +71,7 @@ from .const import (
     CONF_WATER_UNITS,
     DOMAIN,
 )
+from .light_board import add_board
 from .light_board import entry as board_entry
 from .light_board.flow import LightBoardFlowMixin, LightBoardOptionsFlow
 
@@ -102,7 +107,9 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     Two kinds of entry share it: a Kohler account per account (``user``, signed in by
     hand), and one Zigbee Anthema boards entry for every board (``zeroconf``, found on the
     network; ``light_board.flow``). A board found later is added to that entry, never given
-    an entry of its own.
+    an entry of its own. The account entry also offers the **Add Zigbee Anthema board**
+    button as a subentry type that shows how to get a board and creates nothing
+    (``light_board.add_board``).
     """
 
     VERSION = 1
@@ -129,6 +136,14 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         if board_entry.is_board_entry(config_entry):
             return LightBoardOptionsFlow()
         raise data_entry_flow.UnknownHandler
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        # The "Add Zigbee Anthema board" button: for an account with a controller only.
+        return add_board.supported_subentry_types(config_entry)
 
     # Attribute names are deliberately prefixed. Home Assistant's ConfigFlow base class
     # defines read-only properties such as `_reauth_entry_id`, and assigning to one raises

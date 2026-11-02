@@ -37,6 +37,18 @@ INSTALL_WAIT_SECONDS = 660
 DEVICE_NAME_VALVE = "Anthem Valve"
 DEVICE_NAME_CONTROLLER = "Anthem Plus"
 
+# The model string of the controller's device. The account's "Add Zigbee Anthema board"
+# button (``light_board.add_board``) is offered only to an account with a device of this
+# model, so the device and that check must read the same constant.
+CONTROLLER_MODEL = "Anthem+ System Controller"
+
+# The account entry's one subentry type: the "Add Zigbee Anthema board" button. It is
+# information only and creates nothing (``light_board.add_board``).
+SUBENTRY_ADD_BOARD = "zigbee_anthema_board"
+
+# Where ``light_board/static/`` is served (the two pictures on the button's pages).
+STATIC_URL = "/kohler_anthem_plus/static"
+
 # ---------------------------------------------------------------------------
 # Config-entry keys
 # ---------------------------------------------------------------------------

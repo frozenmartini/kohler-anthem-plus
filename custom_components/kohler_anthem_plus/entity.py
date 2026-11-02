@@ -24,7 +24,7 @@ from __future__ import annotations
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEVICE_NAME_CONTROLLER, DEVICE_NAME_VALVE, DOMAIN
+from .const import CONTROLLER_MODEL, DEVICE_NAME_CONTROLLER, DEVICE_NAME_VALVE, DOMAIN
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 
 __all__ = [
@@ -96,7 +96,7 @@ class KohlerControllerEntity(CoordinatorEntity[KohlerAnthemPlusCoordinator]):
             # there are several — see `coordinator.controller_names`.
             name=controller.name,
             manufacturer="Kohler",
-            model="Anthem+ System Controller",
+            model=CONTROLLER_MODEL,
             serial_number=controller.device.serial_number,
         )
 

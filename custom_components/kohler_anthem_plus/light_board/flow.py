@@ -7,8 +7,9 @@ offers it under Discovered; Configure shows ``board_confirm``, and Submit claims
 power-up or after a press of its button. The token the claim returns is stored in the
 entry, the only place it lives.
 
-* **No manual add.** ``async_step_user`` stays the Kohler sign-in; a board is added by
-  discovery only.
+* **No manual add.** A board's device is created only by discovery. The account's **Add
+  Zigbee Anthema board** button (``add_board.py``) shows how to get, install and pair a
+  board, and adds nothing.
 * **A board that moved** gets its new address from its next announcement, whatever else
   is true, so that check comes before every other one after the unique id is set. The
   flow writes the row itself and restarts that board; the unique-id helper's address-update
@@ -57,9 +58,9 @@ _LOGGER = logging.getLogger(__name__)
 UNIQUE_ID_PREFIX = "lightboard-"
 
 # The oldest Core a Zigbee board runs on: the coordinator's config_entry= and _get_reauth_entry
-# arrived in 2024.11. The integration
-# as a whole supports older Cores (hacs.json), so the board kind is gated on its own, as the
-# audio node is. The "connected via" link needs 2026.8 and is simply left out before it.
+# arrived in 2024.11. The integration's own floor is 2025.11 (hacs.json), above this, so on
+# any supported Core the gate passes; it stays as a guard, as the audio node's does. The
+# "connected via" link needs 2026.8 and is simply left out before it.
 MIN_CORE_VERSION = "2024.11.0"
 
 

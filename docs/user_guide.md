@@ -672,6 +672,33 @@ move files you want to keep first.
 
 ### Zigbee boards: Adding and removing a board
 
+**Getting a board.** If your Kohler account has a Kohler Anthem+ controller, its entry on
+**Settings → Devices & Services** shows an **Add Zigbee Anthema board** button, next to **Add hub**,
+and the same choice is in the entry's ⋮ menu. It appears after the first Home Assistant restart
+that follows your first sign-in, so on a new account or a newly added controller, restart Home
+Assistant once. The button adds nothing by itself. It opens four short pages that show how to get a
+board ready:
+
+1. **What it is.** A Zigbee Anthema board turns the Kohler Anthem+ touchscreen into a 3-way switch
+   for Home Assistant: control your lights' on/off, brightness and color from the touchscreen, or
+   use its shortcut to run an automation or switch any other device on and off. The page says what
+   you need: a USB-C data cable, a computer with Chrome or Firefox 151 or newer, and your 2.4 GHz Wi-Fi.
+2. **Install the firmware.** A link opens the
+   [install page](https://frozenmartini.github.io/zigbee-anthema/), where you plug the board
+   into your computer, press **Install**, pick its port and enter your Wi-Fi name and password.
+3. **Pair it with Kohler Anthem+.** A QR code to scan from Kohler Anthem+'s own web page, with the
+   steps that matter: pair one board at a time, unplug the board and plug it back in so it joins,
+   and save it into a group of its own. Never save a light that is already listed: that removes
+   every light and resets your presets and icons.
+4. **Almost done.** The last page ends the button's part. Home Assistant finds the board on your
+   network by itself; from there, *Adding a board* below applies.
+
+The board is an **M5Stack NanoC6**, about US$6, from
+[M5Stack's shop](https://shop.m5stack.com/products/m5stack-nanoc6-dev-kit). Flashing it needs
+Chrome, or Firefox 151 or newer, on a Windows, Mac or Linux computer. It does not work from an
+iPhone, iPad, Android phone, Safari or an older Firefox, and the first page says so if your
+browser is one of those; the check only advises and can be wrong, and it never stops you.
+
 Every Zigbee board is set up from the network, never typed in: switch the board on while it is on
 your Wi-Fi and Home Assistant lists it as discovered under **Settings → Devices & Services**,
 under its own name. All boards sit together in one entry called **Zigbee Anthema boards**, and each
@@ -1041,8 +1068,10 @@ entity on the device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), w
 and dashboards can reach it too. The **Zigbee Anthema boards** entry has one, for each board's Light
 mode: every board's **Lights to control** on one page (see *Zigbee boards: Light*).
 
-Zigbee boards are not added here. Each one appears by itself as a discovered device, and is removed
-with **Delete** on its device page (see *Zigbee boards: Adding and removing a board*).
+Zigbee boards are not typed in here: Home Assistant finds each one by itself as a discovered device,
+and it is removed with **Delete** on its device page. If your account has a Kohler Anthem+ controller,
+**Add Zigbee Anthema board** on this entry shows how to get a board ready to be found (see *Zigbee
+boards: Adding and removing a board*).
 
 ### Diagnostics
 
