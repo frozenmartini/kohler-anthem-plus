@@ -671,9 +671,11 @@ WATER_USAGE_DAILY_MINUTE = 5
 # month with water (owner, 2026-11-02: "Jan 2022 is the earliest we will read"). The Anthem
 # valve launched in 2022; a 59-month read from here was accepted 2026-11-01.
 WATER_USAGE_IMPORT_FROM = "2022-01-01"
-# Days per `Interval=Day` request when importing or catching up. 124 days in one reply were
-# accepted on 2026-11-01; 120 keeps a margin.
-WATER_USAGE_CHUNK_DAYS = 120
+# Days per `Interval=Day` request when importing or catching up. On 2026-11-02 Kohler answered
+# 1,767 days (2022-01-01 to that day, the longest import the read from WATER_USAGE_IMPORT_FROM
+# can ask for) in one reply for both the valve and the controller, in under 2 s; 1,750 keeps a
+# margin, so an import is one request. (Was 120, from 124 days accepted on 2026-11-01.)
+WATER_USAGE_CHUNK_DAYS = 1750
 # The shower time statistic (`…:shower_time_daily_<device>`, minutes from `onDuration`) is off:
 # the switch writes water only. Owner, 2026-11-02: "I don't want to create time statistic
 # without having proper place to show like water consumption." The code is kept; True brings

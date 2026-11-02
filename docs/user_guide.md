@@ -645,14 +645,15 @@ statistic never has a gap in the middle.
 
 **The first time: the whole history.** When a statistic has no rows yet, the switch asks
 Kohler for the monthly totals from January 2022 to today, finds the first month with any
-water, and then reads the days from the first of that month — in requests of up to 120 days,
-oldest first, each written as it arrives. The first row is the **first day with water**:
-Kohler's history can start with a run of zero days, and those are skipped. From that day on,
-every day is written, days with no water included. For example, a history whose first water
-was on 16 July 2026 (15.6 gallons) starts there, and a shower-free day in August is a row of
-0 between the showers. If Kohler has no water at all for the device, nothing is written and
-nothing is retried; the next 00:05 UTC read asks again. If a request fails part-way, the days
-already written stay and the retry continues from the newest one.
+water, and then reads the days from the first of that month — in one request, or in requests
+of up to 1,750 days for a longer history, oldest first, each written as it arrives. The first
+row is the **first day with water**: Kohler's history can start with a run of zero days, and
+those are skipped. From that day on, every day is written, days with no water included. For
+example, a history whose first water was on 16 July 2026 (15.6 gallons) starts there, and a
+shower-free day in August is a row of 0 between the showers. If Kohler has no water at all for
+the device, nothing is written and nothing is retried; the next 00:05 UTC read asks again. If a
+request fails part-way, the days already written stay and the retry continues from the newest
+one.
 
 > On an account that has only a valve, the monthly read goes to the valve's own usage history.
 > It has worked on another valve-only account over about a year. The long read from January

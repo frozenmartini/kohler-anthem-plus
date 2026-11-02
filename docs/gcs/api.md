@@ -417,10 +417,12 @@ the controller's reads [`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-co
 One switch per device, read at 00:05 UTC for every closed day its own statistic is missing,
 and at once when the switch is turned on. A statistic with no rows is filled whole: one
 `Interval=Month` request from `FromDate=2022-01-01` to today finds the first month with
-water, then `Interval=Day` requests, oldest first, of at most 120 days each, from the first
-of that month, ending today. On `hub-usage`, this read (59 months from 2022-01-01) and a
-124-day `Day` read were accepted on 2026-11-01; `Interval=Month` on `gcs-usage` is known only
-from her account (below), not from this install. With the switch off no usage call is ever made. See the user
+water, then one `Interval=Day` request from the first of that month to today (a longer span
+would split at 1,750 days, oldest first). On `hub-usage`, this read (59 months from 2022-01-01)
+was accepted on 2026-11-01. On 2026-11-02 one `Interval=Day` request for 2022-01-01 → 2026-11-02,
+1,767 days, returned every day, zeros included, in under 2 s (about 250 KB) on both `hub-usage`
+and `gcs-usage`. `Interval=Month` on `gcs-usage` is known only from her account (below), not
+from this install. With the switch off no usage call is ever made. See the user
 guide's *Water usage* section and `water_usage.py`. The
 interval table below comes from her two K-28210 valves, GCS-only, with no controller. The call
 was **confirmed on the reference (HUB-attached) install on 2026-10-27**, using the valve's own
