@@ -411,13 +411,17 @@ reads it. Nothing needs to change; the open question is closed.
 merged — the integration did not implement water usage then — but the protocol finding is hers
 and is recorded here so nobody has to recover it again.
 
-**The integration reads it only behind the opt-in "Water usage" switches** (added 2026-10-30,
-off by default): the valve's switches read `gcs-usage`, the controller's read
-[`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-controller), each with `FromDate` =
-yesterday and `ToDate` = today (UTC) and `Interval=Day` — 2 min 30 s after a shower ends, or at
-00:05 UTC, or both. The daily switch moves `FromDate` back to the oldest closed day its own
-statistic is missing, at most 14 days. With the switches off no usage call is ever made. See the user guide's
-*Water usage* section and `water_usage.py`. The
+**The integration reads it only behind the opt-in "Water usage" switch** (added 2026-10-30,
+off by default): the valve's switch reads `gcs-usage` (only on an account with no controller),
+the controller's reads [`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-controller).
+One switch per device, read at 00:05 UTC for every closed day its own statistic is missing,
+and at once when the switch is turned on. A statistic with no rows is filled whole: one
+`Interval=Month` request from `FromDate=2022-01-01` to today finds the first month with
+water, then `Interval=Day` requests, oldest first, of at most 120 days each, from the first
+of that month, ending today. On `hub-usage`, this read (59 months from 2022-01-01) and a
+124-day `Day` read were accepted on 2026-11-01; `Interval=Month` on `gcs-usage` is known only
+from her account (below), not from this install. With the switch off no usage call is ever made. See the user
+guide's *Water usage* section and `water_usage.py`. The
 interval table below comes from her two K-28210 valves, GCS-only, with no controller. The call
 was **confirmed on the reference (HUB-attached) install on 2026-10-27**, using the valve's own
 device id. See [Confirmed on a HUB-attached install](#confirmed-on-a-hub-attached-install-2026-10-27).
@@ -1492,7 +1496,11 @@ decoded fully in [`valve_hex.md`](valve_hex.md). For the example above: byte 0 `
 valve 1 with the temperature high bit, temp `79` → 37.7 °C ≈ 100 °F, flow `C8` = 100%,
 mask `01` = outlet 1 open.
 
-`secondaryValve2` … `secondaryValve7` are `00000000` on this system.
+`secondaryValve2` … `secondaryValve7` are `00000000` on this system. Since the second-valve-body
+build the integration decodes `secondaryValve2` and `secondaryValve3` as zones 3 and 4 of a
+second physical body, read-only: an all-zero word means "not fitted" and anything else is
+decoded like `primaryValve1`. No capture of a fitted second body exists yet; see
+[`architecture.md`](../architecture.md).
 
 > **On a two-valve system, send a real word for BOTH valves every time.** `00000000` means
 > "no valve addressed" and appears to make the device discard the *entire* command — a

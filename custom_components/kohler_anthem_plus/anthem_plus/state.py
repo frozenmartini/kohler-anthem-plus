@@ -282,6 +282,11 @@ class GcsState:
 
     valve1: ValveWord | None = None
     valve2: ValveWord | None = None
+    # The second physical valve body under one controller: zones 3 and 4, from
+    # `secondaryValve2` and `secondaryValve3` (`docs/architecture.md`). Read-only: nothing
+    # writes to it, and no command path, cutoff or warm-up logic reads these two.
+    valve3: ValveWord | None = None
+    valve4: ValveWord | None = None
     warmup_mode: str | None = None
     warmup_in_progress: bool | None = None
     # Reported by the device but not exposed: the value changes erratically between
@@ -345,8 +350,13 @@ class GcsState:
         return [word.outlet(bit) for bit in range(count)]
 
     def zone_word(self, zone: int) -> ValveWord | None:
-        """The decoded command word for one zone."""
-        return self.valve1 if zone == 1 else self.valve2
+        """The decoded command word for one zone (zones 3 and 4 are the second body)."""
+        return {1: self.valve1, 2: self.valve2, 3: self.valve3, 4: self.valve4}.get(zone)
+
+    @property
+    def has_second_body(self) -> bool:
+        """True when the valve currently reports a word for zone 3 or zone 4."""
+        return self.valve3 is not None or self.valve4 is not None
 
     @property
     def outlets(self) -> list[bool]:
@@ -591,7 +601,7 @@ class GcsState:
 
     def zone_temperature(self, zone: int) -> float | None:
         """The zone's temperature in °C, or None when it is not known."""
-        word = self.valve1 if zone == 1 else self.valve2
+        word = self.zone_word(zone)
         if word is None or zone in self.unknown_temperatures:
             return None
         return word.temperature_celsius
@@ -686,10 +696,28 @@ class GcsState:
                 valve2 = self.valve2
                 reported = {1}
 
+        # The second body: a missing, empty or all-zero word means "not fitted" (None); an
+        # undecodable one keeps the previous value, as `secondaryValve1` does.
+        bodies: dict[int, ValveWord | None] = {3: self.valve3, 4: self.valve4}
+        for zone, key in ((3, "secondaryValve2"), (4, "secondaryValve3")):
+            raw = str(attribute.get(key) or "").strip()
+            if raw.strip("0") == "":  # BODY:zero-word
+                bodies[zone] = None
+                continue
+            try:
+                bodies[zone] = decode_word(raw)
+            except ValveHexError:
+                _LOGGER.debug("Undecodable %s in %s", key, envelope.code)
+
         self.reported_zones = set(reported)
         unknown = self.unknown_temperatures - reported
-        changed = (valve1, valve2) != (self.valve1, self.valve2) or unknown != self.unknown_temperatures
+        changed = (
+            (valve1, valve2) != (self.valve1, self.valve2)
+            or (bodies[3], bodies[4]) != (self.valve3, self.valve4)
+            or unknown != self.unknown_temperatures
+        )
         self.valve1, self.valve2 = valve1, valve2
+        self.valve3, self.valve4 = bodies[3], bodies[4]
         self.unknown_temperatures = unknown
         if (volume := attribute.get("totalVolume")) is not None:
             changed |= volume != self.total_volume

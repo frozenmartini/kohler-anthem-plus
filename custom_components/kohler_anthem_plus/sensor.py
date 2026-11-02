@@ -30,17 +30,19 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .anthem_plus.models import OutletStateSource, resolve_outlet_source
-from .anthem_plus.valve_hex import encode_word
+from .anthem_plus.valve_hex import celsius_to_unit, encode_word
 from .const import (
     DOMAIN,
     EXPOSE_CONTROLLER_WATER_STATE,
     REACHABILITY_FRESH_SECONDS,
+    SIGNAL_SECOND_BODY,
     cloud_connection_unique_id,
     valve_reachability_unique_id,
 )
@@ -66,6 +68,22 @@ VALVE_STATES = [STATE_RUNNING, STATE_PAUSED, STATE_WARMING, STATE_IDLE]
 CONTROLLER_STATES = [STATE_RUNNING, STATE_WARMING, STATE_IDLE]
 
 
+def second_body_entities(
+    coordinator: KohlerAnthemPlusCoordinator, valve: Valve
+) -> list[SensorEntity]:
+    """The read-only sensors for a valve's second body: zones 3 and 4.
+
+    Hex and temperature for each. Nothing writes to the second body; these only show what
+    the valve reports for it.
+    """
+    return [
+        ValveHexSensor(coordinator, valve, 3),
+        ValveHexSensor(coordinator, valve, 4),
+        ValveZoneTemperatureSensor(coordinator, valve, 3),
+        ValveZoneTemperatureSensor(coordinator, valve, 4),
+    ]
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -78,6 +96,8 @@ async def async_setup_entry(
         return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SensorEntity] = []
+    # Valves whose second-body sensors are already added, so the signal never adds twice.
+    second_body_added: set[str] = set()
 
     # One set per valve — each is its own device with its own state and layout.
     for valve in coordinator.valves:
@@ -94,6 +114,27 @@ async def async_setup_entry(
         ]
         if valve.model.uses_valve2:
             entities.append(ValveHexSensor(coordinator, valve, 2))
+        # A second valve body, once the valve has reported one (remembered across restarts).
+        if valve.second_body:
+            second_body_added.add(valve.device_id)
+            entities += second_body_entities(coordinator, valve)
+
+    @callback
+    def _add_second_body(device_id: str) -> None:
+        """The valve has just reported a second body for the first time."""
+        if device_id in second_body_added:
+            return
+        valve = next((v for v in coordinator.valves if v.device_id == device_id), None)
+        if valve is None:
+            return
+        second_body_added.add(device_id)
+        async_add_entities(second_body_entities(coordinator, valve))
+
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, SIGNAL_SECOND_BODY.format(entry_id=entry.entry_id), _add_second_body
+        )
+    )
 
     # Controller-only accounts get the zone temperature from SHOWER_VALVE_STS. Not created
     # where a valve exists: the valve reports its own setpoint per zone, and the controller
@@ -504,7 +545,7 @@ class ValveHexSensor(ValveDiagnosticSensor):
         state = self._state
         if state is None:
             return None
-        return state.valve1 if self._zone == 1 else state.valve2
+        return state.zone_word(self._zone)
 
     @property
     def native_value(self) -> str | None:
@@ -785,3 +826,37 @@ class ControllerZoneTemperatureSensor(KohlerControllerEntity, SensorEntity):
             return float(zone.temperature)
         except (TypeError, ValueError):
             return None
+
+
+class ValveZoneTemperatureSensor(KohlerValveEntity, SensorEntity):
+    """The temperature the valve reports for one zone of a second valve body.
+
+    Read-only, zones 3 and 4 only, created once the valve first reports a second body.
+    Unlike the controller's reading this comes from the valve word, which is always Celsius,
+    so it is converted to the account's unit at the edge. ``None`` while the zone has no
+    word. No ``state_class``: a live reading, not a statistic.
+    """
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+
+    def __init__(
+        self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve, zone: int
+    ) -> None:
+        super().__init__(coordinator, valve)
+        self._zone = zone
+        self._attr_name = f"Zone {zone} Temperature"
+        self._attr_unique_id = f"{self._device_id}_zone_{zone}_temperature"
+        fahrenheit = coordinator.temperature_unit.lower().startswith("f")
+        self._attr_native_unit_of_measurement = (
+            UnitOfTemperature.FAHRENHEIT if fahrenheit else UnitOfTemperature.CELSIUS
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        state = self._state
+        if state is None:
+            return None
+        celsius = state.zone_temperature(self._zone)
+        if celsius is None:
+            return None
+        return round(celsius_to_unit(celsius, self.coordinator.temperature_unit), 1)
