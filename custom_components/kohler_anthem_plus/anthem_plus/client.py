@@ -652,13 +652,17 @@ class KohlerClient:
         return await self.async_request("GET", GCS_PRESETS.format(device_id=device_id))
 
     async def async_get_usage(
-        self, kind: str, device_id: str, from_date: str, to_date: str
+        self, kind: str, device_id: str, from_date: str, to_date: str, interval: str = "Day"
     ) -> Any:
-        """Water usage per UTC day, from the controller's history (`kind="hub"`, `hub-usage`)
-        or the valve's (`kind="valve"`, `gcs-usage`). Dates are `YYYY-MM-DD`, both inclusive.
+        """Water usage per UTC day or per month, from the controller's history (`kind="hub"`,
+        `hub-usage`) or the valve's (`kind="valve"`, `gcs-usage`). Dates are `YYYY-MM-DD`,
+        both inclusive. `interval` is `"Day"` or `"Month"`; anything else raises `ValueError`
+        before any request.
 
-        Read only by the opt-in "Water usage" switches (`water_usage.py`). See `usage.py` for
-        the reply and `docs/gcs/api.md` for what was measured about it.
+        Read only by the opt-in "Water usage" switch (`water_usage.py`): a `"Month"` read when
+        its statistic is empty, to find the first month with water, then `"Day"` reads in
+        chunks of at most `WATER_USAGE_CHUNK_DAYS` days. See `usage.py` for the reply and
+        `docs/gcs/api.md` for what was measured about it.
 
         **Outside the account's outage gate** (`_async_gated_request`), on purpose. Through
         the gate, a 429, a 5xx or a timeout from this optional read would count as the whole
@@ -667,13 +671,15 @@ class KohlerClient:
         read's, and the caller retries it. It still respects the gate's state: no read while a
         recovery is pending or the sign-in is blocked.
         """
+        if interval not in ("Day", "Month"):
+            raise ValueError(f"usage interval must be Day or Month, not {interval!r}")
         if self._auth_blocked:
             raise AuthError("Kohler reauthentication required")
         if self._cloud_backoff.remaining:
             raise CloudUnavailable(self._cloud_backoff.remaining)
         path = (HUB_USAGE if kind == "hub" else GCS_USAGE).format(device_id=device_id)
         return await self._async_request(
-            "GET", f"{path}?FromDate={from_date}&ToDate={to_date}&Interval=Day"
+            "GET", f"{path}?FromDate={from_date}&ToDate={to_date}&Interval={interval}"
         )
 
     async def async_get_hub_favorites(self, device_id: str) -> dict[str, Any]:

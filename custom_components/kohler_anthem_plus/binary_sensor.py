@@ -23,14 +23,27 @@ from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .anthem_plus.models import OutletStateSource, resolve_outlet_source
-from .const import DOMAIN, EXPOSE_CONTROLLER_WATER_STATE, cloud_connection_unique_id
+from .const import (
+    DOMAIN,
+    EXPOSE_CONTROLLER_WATER_STATE,
+    SIGNAL_SECOND_BODY,
+    cloud_connection_unique_id,
+)
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
+
+
+def second_body_entities(
+    coordinator: KohlerAnthemPlusCoordinator, valve: Valve
+) -> list[BinarySensorEntity]:
+    """The read-only "Active" sensors for a valve's second body: zones 3 and 4."""
+    return [ValveZoneActiveSensor(coordinator, valve, zone) for zone in (3, 4)]
 
 
 async def async_setup_entry(
@@ -41,6 +54,8 @@ async def async_setup_entry(
     """Set up valve diagnostics, and controller outlets where they are the only source."""
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[BinarySensorEntity] = []
+    # Valves whose second-body sensors are already added, so the signal never adds twice.
+    second_body_added: set[str] = set()
 
     # One set per valve — each is its own device with its own state and layout.
     for valve in coordinator.valves:
@@ -56,6 +71,27 @@ async def async_setup_entry(
         entities += [
             ValveZoneActiveSensor(coordinator, valve, zone) for zone in valve.model.zones
         ]
+        # A second valve body, once the valve has reported one (remembered across restarts).
+        if valve.second_body:
+            second_body_added.add(valve.device_id)
+            entities += second_body_entities(coordinator, valve)
+
+    @callback
+    def _add_second_body(device_id: str) -> None:
+        """The valve has just reported a second body for the first time."""
+        if device_id in second_body_added:
+            return
+        valve = next((v for v in coordinator.valves if v.device_id == device_id), None)
+        if valve is None:
+            return
+        second_body_added.add(device_id)
+        async_add_entities(second_body_entities(coordinator, valve))
+
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, SIGNAL_SECOND_BODY.format(entry_id=entry.entry_id), _add_second_body
+        )
+    )
 
     # Everything derived from SHOWER_VALVE_STS is created on a controller-only account,
     # where it is the only water state there is — and, since 2026-08-18, on a both-devices
@@ -366,16 +402,20 @@ class ValveZoneActiveSensor(KohlerValveEntity, BinarySensorEntity):
         if word is None:
             return {}
         model = self._valve.model
-        base = sum(model.outlets_in_zone(z) for z in model.zones if z < self._zone)
+        # A second-body zone (3 or 4) has no outlet count in the model: three bits, numbered
+        # after the first body's outlets, and the user works out which is which.
+        second_body = self._zone > 2
+        if second_body:
+            base = model.total_outlets + (self._zone - 3) * 3
+            bits = range(3)
+        else:
+            base = sum(model.outlets_in_zone(z) for z in model.zones if z < self._zone)
+            bits = range(model.outlets_in_zone(self._zone))
         attributes: dict[str, object] = {
             "outlet_mask": f"0x{word.outlet_mask:02X}",
             # The outlets this zone would resume to — present even while paused, which is
             # exactly when `is_on` is False but the assignment still matters.
-            "assigned_outlets": [
-                base + bit + 1
-                for bit in range(model.outlets_in_zone(self._zone))
-                if word.outlet(bit)
-            ],
+            "assigned_outlets": [base + bit + 1 for bit in bits if word.outlet(bit)],
             "paused": word.paused,
         }
         flowing_for = self._valve.zone_flowing_for(self._zone)

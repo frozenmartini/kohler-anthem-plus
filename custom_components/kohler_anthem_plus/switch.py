@@ -29,6 +29,7 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from homeassistant.helpers.entity import EntityCategory
@@ -44,7 +45,6 @@ from .const import (
     WARMUP_AUTO_RESTORE_ON,
     WATER_USAGE_DAILY_HOUR,
     WATER_USAGE_DAILY_MINUTE,
-    WATER_USAGE_READ_DELAY_SECONDS,
 )
 from .coordinator import (
     Controller,
@@ -54,7 +54,7 @@ from .coordinator import (
 )
 from .entity import KohlerControllerEntity, KohlerValveEntity
 from .select import OptimisticOptionMixin
-from .water_usage import DAILY, PER_SHOWER
+from .water_usage import usage_devices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -66,7 +66,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up a switch per outlet, per zone, when the account has a valve."""
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
+    _async_remove_retired_water_rows(hass, coordinator)
     entities: list[SwitchEntity] = []
+    # A valve has a "Water usage" switch only on an account with no controller.
+    usage_valves = {device.device_id for kind, device in usage_devices(coordinator) if kind == "valve"}
 
     # One set per valve. An Anthem Plus controller has no per-outlet command: outlets are
     # chosen by activating a favourite, so a controller-only account gets no outlet
@@ -77,10 +80,8 @@ async def async_setup_entry(
         entities.append(EndlessShowerSwitch(coordinator, valve))
         entities.append(WarmupAutoRestoreSwitch(coordinator, valve))
         entities.append(ValveReportLogSwitch(coordinator, valve))
-        entities += [
-            ValveWaterUsageSwitch(coordinator, valve, PER_SHOWER),
-            ValveWaterUsageSwitch(coordinator, valve, DAILY),
-        ]
+        if valve.device_id in usage_valves:
+            entities.append(ValveWaterUsageSwitch(coordinator, valve))
         entities.extend(
             ZoneOutletSwitch(coordinator, valve, zone, outlet)
             for zone in model.zones
@@ -92,11 +93,46 @@ async def async_setup_entry(
             HubShowerSwitch(coordinator, controller),
             HubSystemSwitch(coordinator, controller),
             ControllerReportLogSwitch(coordinator, controller),
-            ControllerWaterUsageSwitch(coordinator, controller, PER_SHOWER),
-            ControllerWaterUsageSwitch(coordinator, controller, DAILY),
+            ControllerWaterUsageSwitch(coordinator, controller),
         ]
 
     async_add_entities(entities)
+
+
+def _async_remove_retired_water_rows(hass: HomeAssistant, coordinator: KohlerAnthemPlusCoordinator) -> None:
+    """Remove the registry rows of "Water usage" switches that no longer exist.
+
+    Until 2026-11-01 every device had two: the per-shower one, `<device id>_water_usage`, now
+    gone everywhere, and the daily one, `<device id>_water_usage_daily`, which is the one
+    "Water usage" switch now. A valve on an account with a controller has none
+    (`usage_devices`), so its daily row goes too. Left in place, each would come back as an
+    unavailable switch that invites a toggle doing nothing. Their statistics are the user's
+    to delete; nothing here touches recorder data.
+
+    Looked up by exact unique id, never by suffix, and nothing else is removed. Nothing here
+    may stop the platform loading, so a failure is logged and the next row is tried.
+
+    The combo rule is read from this setup's account alone. Should Kohler ever leave the
+    controller out of one setup, the valve's switch comes back for that setup and the next
+    one removes its row again, with any rename (accepted, owner 2026-11-02; never seen).
+    """
+    try:
+        registry = er.async_get(hass)
+        keep = {device.device_id for _kind, device in usage_devices(coordinator)}
+        retired = [f"{device.device_id}_water_usage" for device in [*coordinator.controllers, *coordinator.valves]]
+        retired += [f"{valve.device_id}_water_usage_daily" for valve in coordinator.valves if valve.device_id not in keep]
+    except Exception:  # noqa: BLE001 - the switches must load whatever the registry says
+        _LOGGER.warning("Could not look for retired water usage switches", exc_info=True)
+        return
+    for unique_id in retired:
+        try:
+            entity_id = registry.async_get_entity_id("switch", DOMAIN, unique_id)
+            if entity_id is None:
+                continue
+            registry.async_remove(entity_id)
+            _LOGGER.info("Removed the retired water usage switch %s", entity_id)
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Could not remove the retired water usage switch %s", unique_id, exc_info=True)
 
 
 class OptimisticSwitchMixin(OptimisticOptionMixin):
@@ -676,13 +712,13 @@ class ControllerReportLogSwitch(_ReportLogSwitch, KohlerControllerEntity):
 
 
 class _WaterUsageSwitch(SwitchEntity):
-    """One of a device's two "Water usage" switches. Off by default; see `water_usage.py`.
+    """A device's "Water usage" switch. Off by default; see `water_usage.py`.
 
-    **Water usage** reads this device's usage history 2 min 30 s after each shower ends, and at
-    00:05 UTC adds what of the closed day it had not counted; **Water usage daily** writes each
-    closed UTC day whole at 00:05 UTC, the last 14 when it is turned on. Each one writes the
-    device's water and shower time into its own two statistics, and adds its water to the
-    Energy dashboard when turned on. Both off: no request is made.
+    On: at 00:05 UTC every closed UTC day after the statistic's newest row is written whole,
+    and the first time, with the statistic empty, the device's whole history is imported. The
+    device's water and shower time go into its two statistics, and its water is added to the
+    Energy dashboard when turned on. Off: no request is made. A controller always has one; a
+    valve only on an account with no controller (`usage_devices`).
 
     The state lives in the entry's options (`CONF_WATER_USAGE`), reload-ignored, so a toggle
     takes effect at once and survives a restart.
@@ -690,16 +726,11 @@ class _WaterUsageSwitch(SwitchEntity):
 
     _attr_entity_category = EntityCategory.CONFIG
 
-    def _setup(self, which: str) -> None:
-        self._which = which
-        if which == PER_SHOWER:
-            self._attr_name = "Water usage"
-            self._attr_icon = "mdi:water"
-            self._attr_unique_id = f"{self._device_id}_water_usage"
-        else:
-            self._attr_name = "Water usage daily"
-            self._attr_icon = "mdi:water-sync"
-            self._attr_unique_id = f"{self._device_id}_water_usage_daily"
+    def _setup(self) -> None:
+        self._attr_name = "Water usage"
+        self._attr_icon = "mdi:water"
+        # The daily switch's unique id, so the existing entity keeps its row and entity id.
+        self._attr_unique_id = f"{self._device_id}_water_usage_daily"
 
     @property
     def available(self) -> bool:
@@ -709,7 +740,7 @@ class _WaterUsageSwitch(SwitchEntity):
     @property
     def is_on(self) -> bool:
         usage = self.coordinator.water_usage
-        return usage is not None and usage.is_on(self._device_id, self._which)
+        return usage is not None and usage.is_on(self._device_id)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -719,40 +750,34 @@ class _WaterUsageSwitch(SwitchEntity):
         if device is None:
             return {}
         daily = f"{WATER_USAGE_DAILY_HOUR:02d}:{WATER_USAGE_DAILY_MINUTE:02d} UTC"
-        reads = (
-            f"{int(WATER_USAGE_READ_DELAY_SECONDS)} s after each shower, and {daily} for the closed day"
-            if self._which == PER_SHOWER
-            else daily
-        )
         return {
-            "reads": reads,
-            "water_statistic": device.tracks[self._which].water.statistic_id,
-            "shower_time_statistic": device.tracks[self._which].time.statistic_id,
-            "unit": usage.unit,
+            "reads": f"{daily}, every closed day; the whole history when first turned on",
+            "water_statistic": device.track.water.statistic_id,
+            "shower_time_statistic": device.track.time.statistic_id,
+            "unit": device.track.water.unit,
         }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.coordinator.water_usage.async_set(self._device_id, self._which, True)
+        await self.coordinator.water_usage.async_set(self._device_id, True)
         self.async_write_ha_state()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.coordinator.water_usage.async_set(self._device_id, self._which, False)
+        await self.coordinator.water_usage.async_set(self._device_id, False)
         self.async_write_ha_state()
 
 
 class ValveWaterUsageSwitch(_WaterUsageSwitch, KohlerValveEntity):
-    """A "Water usage" switch on the Anthem Valve device page: reads `gcs-usage`."""
+    """The "Water usage" switch on the Anthem Valve device page: reads `gcs-usage`. Only on an
+    account with no controller."""
 
-    def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve, which: str) -> None:
+    def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve) -> None:
         super().__init__(coordinator, valve)
-        self._setup(which)
+        self._setup()
 
 
 class ControllerWaterUsageSwitch(_WaterUsageSwitch, KohlerControllerEntity):
-    """A "Water usage" switch on the Anthem Plus device page: reads `hub-usage`."""
+    """The "Water usage" switch on the Anthem Plus device page: reads `hub-usage`."""
 
-    def __init__(
-        self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller, which: str
-    ) -> None:
+    def __init__(self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller) -> None:
         super().__init__(coordinator, controller)
-        self._setup(which)
+        self._setup()

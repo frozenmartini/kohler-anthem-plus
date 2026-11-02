@@ -36,6 +36,7 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -127,11 +128,13 @@ from .const import (
     CONF_OUTLET_RUN_TIMES,
     CONF_REFRESH_TOKEN,
     CONF_RESTART_ON_RUNTIME_CUTOFF,
+    CONF_SECOND_BODY,
     CONF_TEMPERATURE_UNIT,
     CONF_TENANT_ID,
     CONF_VALVES,
     CONF_VALVE_MODEL,
     CONF_ZONE_OUTLETS,
+    SIGNAL_SECOND_BODY,
     WARMUP_CONTEXT_AFTER_SECONDS,
     WARMUP_CONTEXT_BEFORE_SECONDS,
     WARMUP_CONTEXT_MAX_MESSAGES,
@@ -669,6 +672,26 @@ class Valve:
             self.entry, options={**self.entry.options, CONF_VALVES: valves}
         )
 
+    @property
+    def second_body(self) -> bool:
+        """True once this valve has reported a second valve body (zones 3 and 4)."""
+        return bool(self.option(CONF_SECOND_BODY, False))
+
+    def note_second_body(self) -> None:
+        """Remember a second valve body the first time the valve reports one.
+
+        Written once per valve and never cleared by code: entities that exist keep
+        existing, and a body that is later unplugged simply reads None. The platforms add
+        the read-only zone 3 and 4 entities on the signal.
+        """
+        if self.gcs_state.has_second_body and not self.second_body:  # BODY:flag-once
+            self.set_option(CONF_SECOND_BODY, True)
+            async_dispatcher_send(
+                self.hass,
+                SIGNAL_SECOND_BODY.format(entry_id=self.entry.entry_id),
+                self.device_id,
+            )
+
     # ------------------------------------------------------------------ #
     # Lifecycle, driven by the coordinator
     # ------------------------------------------------------------------ #
@@ -693,6 +716,7 @@ class Valve:
         was_warmup = self.gcs_state.warmup_mode
         self.gcs_state.reported_zones = set()
         changed = self.gcs_state.apply_envelope(envelope)
+        self.note_second_body()
         if self.gcs_state.reported_zones:
             self.note_valve_report(self.gcs_state.reported_zones)
         if envelope.code == MSG_GCS_PRESET_STATUS:
@@ -3310,7 +3334,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # reset only by MQTT envelopes carrying that controller's device id.
             controller.cloud_watch.async_start()
         # Last, and guarded: an opt-in extra must never stop the integration from starting.
-        # Nothing is read here; a switch that is on waits for the next shower or 00:05 UTC.
+        # Nothing is read here; a switch that is on waits for the 00:05 UTC read.
         try:
             self.water_usage = WaterUsage(self)
             await self.water_usage.async_start()

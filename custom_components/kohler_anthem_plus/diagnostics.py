@@ -90,6 +90,11 @@ def _valve_report(valve: Valve) -> dict[str, Any]:
     """One valve's state, limits, and its own Endless Shower and warm-up settings."""
     gcs = valve.gcs_state
     model = valve.model
+    zone_words = {str(zone): _word(gcs.zone_word(zone)) for zone in model.zones}
+    # The second valve body (zones 3 and 4), only when the valve reports a word for it.
+    for zone in (3, 4):
+        if (word := gcs.zone_word(zone)) is not None:
+            zone_words[str(zone)] = _word(word)
     return {
         # The layout this valve actually decodes with — its own, which can differ from the
         # entry's `model` when the account has several valves.
@@ -98,7 +103,8 @@ def _valve_report(valve: Valve) -> dict[str, Any]:
             "outlets_valve1": model.outlets_valve1,
             "outlets_valve2": model.outlets_valve2,
         },
-        "zone_words": {str(zone): _word(gcs.zone_word(zone)) for zone in model.zones},
+        "zone_words": zone_words,
+        "second_body": valve.second_body,
         "is_running": gcs.is_running,
         "is_paused": gcs.is_paused,
         "warmup_mode": gcs.warmup_mode,

@@ -44,7 +44,10 @@ Two valves, each with three outlets:
 | `secondaryValve1` | valve2 | 4, 5, 6 |
 
 `secondaryValve2` … `secondaryValve7` exist in the payload but are
-`0000000000000000` on this system.
+`0000000000000000` on this system. `secondaryValve2` and `secondaryValve3` are a second
+physical body's zones 3 and 4 (see [`architecture.md`](../architecture.md)); the integration
+decodes them read-only with the layout below, and treats an all-zero word as "no second body
+fitted".
 
 ## Byte 0 — valve index, status flags, temperature high bits
 

@@ -46,8 +46,14 @@ CONF_MOBILE_DEVICE_ID = "mobile_device_id"
 # here once, at setup, by `KohlerAnthemPlusCoordinator._migrate_valve_settings`.
 # Reload-ignored in both lists for the same reason every one of those keys was.
 CONF_VALVES = "valves"
-# The "Water usage" switches, keyed by device id (controllers and valves alike):
-# `{device_id: {"per_shower": bool, "daily": bool}}`. Reload-ignored: a switch writes it, and
+# A valve with a second physical body under its controller (zones 3 and 4, `secondaryValve2`/`3`),
+# remembered once the valve first reports one. A per-valve key under `CONF_VALVES`, so reload-ignored.
+CONF_SECOND_BODY = "second_body"
+# Sent with the valve's device id when that first report arrives, so the read-only zone 3 and 4
+# entities are added at once rather than at the next start.
+SIGNAL_SECOND_BODY = "kohler_anthem_plus_second_body_{entry_id}"
+# The "Water usage" switch, one per device, keyed by device id: `{device_id: {"daily": bool}}`
+# (the key the daily switch always had). Reload-ignored: the switch writes it, and
 # `water_usage.py` reads it live. See `WaterUsage`.
 CONF_WATER_USAGE = "water_usage"
 
@@ -650,22 +656,21 @@ ZONE_CLOCK_STORE_VERSION = 1
 ZONE_CLOCK_SAVE_DELAY_SECONDS = 5.0
 
 # ---------------------------------------------------------------------------
-# Water usage — the opt-in "Water usage" switches (`water_usage.py`)
+# Water usage — the opt-in "Water usage" switch, one per device (`water_usage.py`)
 # ---------------------------------------------------------------------------
-# Each device's last-read day totals, one small file per config entry in `.storage`, deleted
-# with the entry.
+# Each device's saved water unit, one small file per config entry in `.storage`, deleted with
+# the entry. The statistics themselves are in the recorder.
 WATER_USAGE_STORE_VERSION = 1
-# After water off, wait this long, then read. Measured 2026-10-30: a shower reaches the
-# controller's `hub-usage` whole about 2 minutes after water off, the valve's `gcs-usage`
-# within 13 s. 150 s is the controller's time plus 30 s; a read that comes too early costs
-# nothing, because the litres ride with the next read.
-WATER_USAGE_READ_DELAY_SECONDS = 150.0
-# One retry after a read that failed, then nothing until the next shower or the next day.
+# One retry after a read that failed, then nothing until the next 00:05 UTC read.
 WATER_USAGE_RETRY_SECONDS = 300.0
-# A switch that is on at start but has no totals to compare against (its first read failed
-# before a restart) takes them this long after start, once the connection has settled.
-WATER_USAGE_SEED_DELAY_SECONDS = 60.0
 # The daily read, UTC: five minutes after the day closes, so a shower ending at 23:59 has
 # reached Kohler's history.
 WATER_USAGE_DAILY_HOUR = 0
 WATER_USAGE_DAILY_MINUTE = 5
+# The first turn-on imports the whole history: one month read from here to today finds the first
+# month with water (owner, 2026-11-02: "Jan 2022 is the earliest we will read"). The Anthem
+# valve launched in 2022; a 59-month read from here was accepted 2026-11-01.
+WATER_USAGE_IMPORT_FROM = "2022-01-01"
+# Days per `Interval=Day` request when importing or catching up. 124 days in one reply were
+# accepted on 2026-11-01; 120 keeps a margin.
+WATER_USAGE_CHUNK_DAYS = 120

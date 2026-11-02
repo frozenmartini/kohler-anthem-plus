@@ -96,6 +96,11 @@ HUB valve1  =  GCS valve1 + valve2   =  primaryValve1   + secondaryValve1
 HUB valve2  =  GCS valve3 + valve4   =  secondaryValve2 + secondaryValve3
 ```
 
+The integration decodes `secondaryValve2` and `secondaryValve3` as zones 3 and 4, read-only: an
+all-zero word means no second body, and the first non-zero word makes the zone sensors appear.
+Nothing writes to the second body, and showers keep running as favourites, so only the first
+body decides `Status`.
+
 #### Consequence: `parts.valve2: NotConnected` is correct, not a bug
 
 On a single-unit install the controller reports:

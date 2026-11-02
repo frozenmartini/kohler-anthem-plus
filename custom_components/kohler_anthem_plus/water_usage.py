@@ -1,52 +1,45 @@
-"""The "Water usage" switches: shower water and shower time into Home Assistant's statistics.
+"""The "Water usage" switch: shower water and shower time into Home Assistant's statistics.
 
-**Opt-in, per device, off by default.** Every Anthem Plus controller and every Anthem valve
-gets two switches:
+**Opt-in, per device, off by default.** Every Anthem Plus controller gets one **Water usage**
+switch. An Anthem valve gets one only on an account with no controller: with a controller on
+the account, the controller's history already counts the valve's water (owner, 2026-11-01:
+"for combo user, only shows water usage inside hub"), so `usage_devices` lists the controllers
+alone. Two valves on an account with no controller are two devices with two statistics each.
+Off: no request is ever made.
 
-* **Water usage** — 2 min 30 s after each shower ends, read this device's usage history once,
-  plus a closing read at 00:05 UTC for the day that just closed.
-* **Water usage daily** — at 00:05 UTC, write every closed UTC day still missing, whole.
+**Each closed UTC day is written whole**, exactly as Kohler reports it, one row at noon UTC of
+that day, 0 included (owner, 2026-10-31: "the daily read must report the closed day as is").
+Today's partial day is never written. At 00:05 UTC every day after the statistic's own newest
+row is read, with no cap (owner, 2026-11-01: "There's no need to limit to 14 days"). The
+newest row is read fresh each time, since the owner may delete rows while Home Assistant runs.
+A day the reply leaves out, or a write that fails, stops that statistic there; one retry five
+minutes later, or the next day's read, asks for it again. A hole between older rows is not
+looked for: to fill one, delete the statistic and the switch refills it.
 
-Both off: no request is ever made. At 00:05 UTC one request per device serves both switches.
+**The whole history when the statistic is empty.** One `Interval=Month` read from
+`WATER_USAGE_IMPORT_FROM` (2022-01-01) to today finds the first month with water; the days
+from the first of that month are then read in chunks of at most `WATER_USAGE_CHUNK_DAYS`,
+oldest first, each written as it arrives. The first row is the first day with water (owner,
+2026-11-01: "Only first day with water"); from there every day is written, 0 included. A
+Month reply with no water at all writes nothing into the empty statistic and is not retried;
+the next 00:05 read asks again. The other statistic, if it has rows, is caught up all the same.
 
-**Each switch is its own count (owner, 2026-10-30), so the two can be compared.** A switch
-has its own two statistics, and only its own reads write to them.
+**Where it goes.** Two external statistics per device, named after it:
+`kohler_anthem_plus:water_daily_<device>` and `…:shower_time_daily_<device>` — the ids and
+names the daily switch has always had, so the statistics and the Energy entry carry on. Water
+is in litres, or US gallons on a "Standard" account (the account's own `water_units`), and
+keeps the unit it was first written in: the recorder converts only its own statistics, never
+an integration's, so a changed account unit is not followed until the statistic is deleted
+and imported again. Time is minutes, from `onDuration`. Turning the switch on adds its water statistic to the Energy
+dashboard as an **individual water device**, unless it is already there.
 
-* **Per shower.** Each read asks for yesterday and today (UTC) and adds the rise since the
-  totals it last saw (`anthem_plus/usage.py`'s `fold`), in the hour the shower ended. A read
-  that misses a shower leaves it to ride with the next one. The closing read at 00:05 UTC
-  takes Kohler's whole closed day and adds what of it was not counted yet, at 23:00 UTC of
-  that day, so once a day closes this count holds Kohler's day (owner, 2026-10-31).
-* **Daily.** No saved totals: each closed UTC day is written exactly as Kohler reports it, one
-  row at noon UTC of that day, 0 included (owner, 2026-10-31: "the daily read must report the
-  closed day as is"). Which days are missing is read from the statistic's own newest row,
-  fresh each time, since the owner may delete rows while Home Assistant runs: every closed day
-  after it, at most 14 (`missing_days`), and an empty statistic gets the last 14. Today's
-  partial day is never written. A missing day the reply leaves out, or a write that fails,
-  stops that statistic there; the retry or the next day's read asks for it again.
+**Turning the switch on reads at once**, except between 00:00 and 00:05 UTC, when it leaves
+the read to the 00:05 one. A restart reads nothing (owner, 2026-10-30: "Read at next"); the
+next 00:05 does.
 
-**Where it goes.** Two external statistics per switch, named after the device:
-`kohler_anthem_plus:water_<device>` and `kohler_anthem_plus:shower_time_<device>` for
-**Water usage**, `…:water_daily_<device>` and `…:shower_time_daily_<device>` for **Water
-usage daily**. Water is in litres, or US gallons on a "Standard" account (the account's own
-`water_units`); time is minutes, from `onDuration`. Turning a switch on adds its water
-statistic to the Energy dashboard as an **individual water device**, unless it is already
-there. Every switch's water is added, the controller's and the valve's alike, though they
-measure the same water: for the comparison, the Energy dashboard shows them all (owner,
-2026-10-30).
-
-**Turning a switch on reads once at once.** The per-shower switch writes a 0 row so its
-statistics exist and takes its starting totals, adding nothing, so a stretch with it off is
-never counted later as one lump. The daily switch writes its missing closed days at once —
-the last 14 for a new statistic — except between 00:00 and 00:05 UTC, when it leaves them to
-the 00:05 read. A restart reads nothing (owner, 2026-10-30: "Read at
-next"); the next shower or the next 00:05 does, except for a per-shower switch that is on and
-has no starting totals yet, which takes them a minute after the start.
-
-**What the journal records** (`water_usage`, in the Report Log): every switch change, every
-`water_off` with what each valve reported, each `request` as it goes out, and each `read`
-with the time Kohler took, Kohler's raw reply, both switches' states and every statistics
-row written, with the statistic's id and unit. Times are UTC.
+**What the journal records** (`water_usage`, in the Report Log): every switch change, the
+import's month read, each day `request` as it goes out, and each chunk `filled` with Kohler's
+raw reply and every statistics row written, with the statistic's id and unit. Times are UTC.
 
 ⚠️ **The Energy dashboard's settings are Home Assistant's internal API** (`energy.data`), not
 one meant for integrations. A release can change it without notice, so the call is guarded:
@@ -67,26 +60,24 @@ from typing import TYPE_CHECKING, Any
 
 from .anthem_plus.usage import (
     GALLONS_PER_LITRE,
-    _number,
-    day_end_hour,
+    chunks,
     day_noon,
-    fold,
-    hour_start,
-    missing_days,
-    next_row,
+    days_between,
+    first_month_with_water,
+    parse_months,
     parse_usage,
+    rows_for,
     statistic_slug,
-    usage_window,
 )
 from .const import (
     CONF_WATER_UNITS,
     CONF_WATER_USAGE,
     DOMAIN,
+    WATER_USAGE_CHUNK_DAYS,
     WATER_USAGE_DAILY_HOUR,
     WATER_USAGE_DAILY_MINUTE,
-    WATER_USAGE_READ_DELAY_SECONDS,
+    WATER_USAGE_IMPORT_FROM,
     WATER_USAGE_RETRY_SECONDS,
-    WATER_USAGE_SEED_DELAY_SECONDS,
     WATER_USAGE_STORE_VERSION,
 )
 
@@ -98,9 +89,8 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-PER_SHOWER = "per_shower"
+#: The switch's key in the device's options entry: `{device_id: {"daily": bool}}`.
 DAILY = "daily"
-SWITCHES = (PER_SHOWER, DAILY)
 
 #: The trail name in the Report Log (`journals.note`).
 JOURNAL = "water_usage"
@@ -109,33 +99,37 @@ UNIT_LITRES = "L"
 UNIT_GALLONS = "gal"
 UNIT_MINUTES = "min"
 
-# What armed a read. A shower's read and its retry share the "read" timer; the seed, the
-# 00:05 UTC read, and the daily switch's read when it is turned on, each with its retry, have
-# their own, so one never replaces another.
-SHOWER, SHOWER_RETRY = "water_off", "water_off_retry"
+# What armed a read: the 00:05 UTC read and the read when the switch is turned on, each with
+# its retry. Each pair has its own timer, so one never replaces the other.
 DAY, DAY_RETRY = "daily", "daily_retry"
 FILL, FILL_RETRY = "daily_on", "daily_on_retry"
-SEED, SEED_RETRY = "seed", "seed_retry"
-_RETRY = {SHOWER: SHOWER_RETRY, DAY: DAY_RETRY, FILL: FILL_RETRY, SEED: SEED_RETRY}
-_SLOT = {SHOWER: "read", SHOWER_RETRY: "read", DAY: "daily", DAY_RETRY: "daily",
-         FILL: "fill", FILL_RETRY: "fill", SEED: "seed", SEED_RETRY: "seed"}
-# Which switches' counts a read writes, of those that are on. The 00:05 UTC read serves both:
-# the daily switch's missing days and the per-shower switch's closing read. A seed takes the
-# per-shower switch's starting totals and writes nothing.
-_TRACKS = {SHOWER: (PER_SHOWER,), SHOWER_RETRY: (PER_SHOWER,), DAY: SWITCHES, DAY_RETRY: SWITCHES,
-           FILL: (DAILY,), FILL_RETRY: (DAILY,)}
-_SEEDS = (SEED, SEED_RETRY)
-_CLOSING = (DAY, DAY_RETRY)
+_RETRY = {DAY: DAY_RETRY, FILL: FILL_RETRY}
+_SLOT = {DAY: "daily", DAY_RETRY: "daily", FILL: "fill", FILL_RETRY: "fill"}
+
+#: The two statistics of a device, by the name the plan and the journal use.
+_STATISTICS = ("water", "time")
+
+
+def usage_devices(coordinator: Any) -> list[tuple[str, Any]]:
+    """The devices that get a "Water usage" switch, as `(kind, device)`.
+
+    Every controller (`"hub"`). Valves (`"valve"`) only on an account with no controller: the
+    controller's history counts the valve's water too (owner, 2026-11-01). `WaterUsage` and
+    `switch.py` both build from this, so the switches and the counts never disagree.
+    """
+    devices: list[tuple[str, Any]] = [("hub", controller) for controller in coordinator.controllers]
+    if not coordinator.controllers:  # WATER:combo
+        devices += [("valve", valve) for valve in coordinator.valves]
+    return devices
 
 
 def water_usage_store(hass: HomeAssistant, entry_id: str) -> Store:
-    """Where an entry's last-read day totals are kept. Also deleted by `async_remove_entry`.
+    """Where an entry's water usage state is kept. Also deleted by `async_remove_entry`.
 
-    `{"devices": {device_id: {"per_shower": {"volume": {day: L}, "seconds": {day: s},
-    "unit": "gal"}, "daily": {"unit": "gal"}}}}`. A per-shower switch with no `volume` has not
-    taken its starting totals yet. The daily switch keeps only the unit it last wrote in; the
-    totals the comparison build saved for it are ignored. The first build kept one set per
-    device, `{device_id: {"volume": …}}`; that was the per-shower switch's, and is read as such.
+    `{"devices": {device_id: {"daily": {"unit": "gal"}}}}`: the unit each device's water
+    statistic was last written in, which it keeps while it has rows (`WaterUsage._async_plan`).
+    Older builds kept more per device (a `per_shower` set beside `daily`, or the first build's
+    flat `{"volume": …}`); only `["daily"]["unit"]` is read, and the next save writes this shape.
     """
     from homeassistant.helpers.storage import Store
 
@@ -148,7 +142,7 @@ def water_unit(entry_data: dict[str, Any]) -> str:
 
 
 class UsageStatistic:
-    """One external statistic: a running sum, written one hourly row at a time.
+    """One external statistic: a running sum of hourly rows.
 
     Checked against Home Assistant 2026.10.4's recorder: `mean_type` and `unit_class` must
     both be given (leaving either out breaks in 2026.11), the source must equal the part of
@@ -189,14 +183,14 @@ class UsageStatistic:
     async def async_newest(self) -> dict[str, Any] | None:
         """The newest row, read fresh from the recorder rather than from what is kept here.
 
-        For the daily switch, which finds its missing days from it: the owner may delete rows,
-        or the whole statistic, in Settings → Tools → Statistics while Home Assistant runs.
+        The switch finds its missing days from it: the owner may delete rows, or the whole
+        statistic, in Settings → Tools → Statistics while Home Assistant runs.
         """
         self._read, self._last = False, None
         return await self._async_last()
 
-    async def async_add(self, hour: datetime, amount: float) -> dict[str, Any]:
-        """Add `amount` at `hour` (see `next_row`). Returns the row written."""
+    def _write(self, rows: list[dict[str, Any]]) -> None:
+        """One `async_add_external_statistics` call for `rows`."""
         from homeassistant.components.recorder.models import (
             StatisticData,
             StatisticMeanType,
@@ -204,7 +198,6 @@ class UsageStatistic:
         )
         from homeassistant.components.recorder.statistics import async_add_external_statistics
 
-        row = next_row(await self._async_last(), hour, amount)
         metadata = StatisticMetaData(
             mean_type=StatisticMeanType.NONE,
             has_sum=True,
@@ -215,36 +208,32 @@ class UsageStatistic:
             unit_of_measurement=self.unit,
         )
         async_add_external_statistics(
-            self._hass, metadata, [StatisticData(start=row["start"], state=row["state"], sum=row["sum"])]
+            self._hass,
+            metadata,
+            [StatisticData(start=row["start"], state=row["state"], sum=row["sum"]) for row in rows],
         )
-        self._last = row
-        return row
 
-    async def async_ensure(self, hour: datetime) -> bool:
-        """Write a 0 row when the statistic has none, so it exists. True if one was written."""
-        if await self._async_last() is not None:
-            return False
-        await self.async_add(hour, 0.0)
-        return True
+    async def async_add_rows(self, points: list[tuple[datetime, float]]) -> list[dict[str, Any]]:
+        """Add each `(hour, amount)` in turn, in one write (see `rows_for`). Returns the rows.
 
-    async def async_change_unit(self, old: str) -> None:
-        """Convert every row already written from `old` into this statistic's unit."""
-        from homeassistant.components.recorder.statistics import async_change_statistics_unit
-
-        await async_change_statistics_unit(
-            self._hass, self.statistic_id, new_unit_of_measurement=self.unit, old_unit_of_measurement=old
-        )
-        self._read = False
-        self._last = None
+        A chunk of days is one call, so an import of months is a handful of writes, not one
+        per day. Nothing is written for no points.
+        """
+        if not points:
+            return []
+        rows = rows_for(await self._async_last(), points)
+        self._write(rows)
+        self._last = rows[-1]
+        return rows
 
 
-async def async_add_to_energy(hass: HomeAssistant, statistic_id: str, counterparts: set[str]) -> str:
+async def async_add_to_energy(hass: HomeAssistant, statistic_id: str) -> str:
     """Add `statistic_id` to the Energy dashboard's individual water devices.
 
-    Returns what happened: "added", "present" (already listed), or "counterpart" (one of
-    `counterparts` is listed, and both would count the same water). `async_update` replaces the
-    whole list it is given, so the list is read, appended to and written back whole. The
-    comparison build passes no counterparts, so every switch's water is added.
+    Returns what happened: "added", or "present" (already listed). `async_update` replaces the
+    whole list it is given, so the list is read, appended to and written back whole. Only one
+    device's water can count the same water: on a combo account only the controller has a
+    switch (`usage_devices`).
     """
     from homeassistant.components.energy.data import EnergyManager, async_get_manager
 
@@ -254,75 +243,61 @@ async def async_add_to_energy(hass: HomeAssistant, statistic_id: str, counterpar
     listed = {item.get("stat_consumption") for item in current}
     if statistic_id in listed:
         return "present"
-    if listed & counterparts:
-        return "counterpart"
     await manager.async_update({"device_consumption_water": [*current, {"stat_consumption": statistic_id}]})
     return "added"
 
 
 class Track:
-    """One switch's own count: its two statistics and, per shower, the day totals it last saw."""
+    """A device's count: its two statistics and the unit the water was last written in.
 
-    def __init__(self, owner: WaterUsage, which: str, device_id: str, name: str) -> None:
-        self.which = which
+    The water statistic's `unit` is the account's until `_async_plan` finds rows; then it is
+    the saved one, so rows are never relabelled.
+    """
+
+    def __init__(self, owner: WaterUsage, device_id: str, name: str) -> None:
         slug = statistic_slug(device_id)
-        suffix, label = ("_daily", " daily") if which == DAILY else ("", "")
+        # "daily" in the ids and names, as the daily switch always had them: the house's rows,
+        # its Energy entry and its dashboards point at these.
         self.water = owner.statistic_factory(
-            f"{DOMAIN}:water{suffix}_{slug}", f"{name} water usage{label}", owner.unit, "volume"
+            f"{DOMAIN}:water_daily_{slug}", f"{name} water usage daily", owner.unit, "volume"
         )
         self.time = owner.statistic_factory(
-            f"{DOMAIN}:shower_time{suffix}_{slug}", f"{name} shower time{label}", UNIT_MINUTES, "duration"
+            f"{DOMAIN}:shower_time_daily_{slug}", f"{name} shower time daily", UNIT_MINUTES, "duration"
         )
-        #: Last-read day totals, per shower only; None until the starting totals have been taken.
-        self.volume: dict[str, float] | None = None
-        self.seconds: dict[str, float] = {}
         #: The unit the water statistic was last written in, as saved.
         self.saved_unit: str | None = None
 
+    def statistic(self, name: str) -> Any:
+        return self.water if name == "water" else self.time
+
     def load(self, saved: dict[str, Any]) -> None:
-        self.saved_unit = saved.get("unit")
-        if self.which != PER_SHOWER:
-            return
-        volume = saved.get("volume")
-        self.volume = _days(volume) if isinstance(volume, dict) else None
-        self.seconds = _days(saved.get("seconds") or {})
+        unit = saved.get("unit")
+        self.saved_unit = unit if unit in (UNIT_LITRES, UNIT_GALLONS) else None
+        if self.saved_unit:
+            self.water.unit = self.saved_unit
 
     def export(self) -> dict[str, Any]:
-        if self.which != PER_SHOWER:
-            return {"unit": self.saved_unit}
-        return {"volume": self.volume, "seconds": self.seconds, "unit": self.saved_unit}
+        return {"unit": self.saved_unit}
 
 
 class DeviceUsage:
-    """One controller's or one valve's switches, their counts, timers and statistics."""
+    """One controller's or one valve's switch, count, timers and statistics."""
 
-    def __init__(
-        self,
-        owner: WaterUsage,
-        kind: str,
-        device_id: str,
-        name: str,
-        running: Callable[[], bool],
-    ) -> None:
+    def __init__(self, owner: WaterUsage, kind: str, device_id: str, name: str) -> None:
         self.owner = owner
         self.kind = kind
         self.device_id = device_id
         self.name = name
-        self.running = running
-        self.tracks = {which: Track(owner, which, device_id, name) for which in SWITCHES}
-        self.was_running = False
+        self.track = Track(owner, device_id, name)
         self.timers: dict[str, Callable[[], None]] = {}
         self.pending: dict[str, str] = {}
-        # One read at a time: two reads folding against the same saved totals would both
-        # count the same rise.
+        # One read at a time: two reads planning from the same newest row would both write
+        # the same days.
         self.lock = asyncio.Lock()
 
-    def switch(self, which: str) -> bool:
-        return bool(((self.owner.options().get(self.device_id)) or {}).get(which, False))
-
-    @property
-    def active(self) -> bool:
-        return any(self.switch(which) for which in SWITCHES)
+    def switch(self) -> bool:
+        """The switch's state, read live from the entry's options (`["daily"]` only)."""
+        return bool(((self.owner.options().get(self.device_id)) or {}).get(DAILY, False))
 
     def cancel(self, slot: str | None = None) -> None:
         for key in [slot] if slot else list(self.timers):
@@ -331,16 +306,8 @@ class DeviceUsage:
             if cancel is not None:
                 cancel()
 
-    def switches(self) -> dict[str, bool]:
-        return {which: self.switch(which) for which in SWITCHES}
-
-    def unseeded(self) -> list[Track]:
-        """The per-shower switch, when it is on and has no starting totals yet."""
-        track = self.tracks[PER_SHOWER]
-        return [track] if self.switch(PER_SHOWER) and track.volume is None else []
-
     def export(self) -> dict[str, Any]:
-        return {which: track.export() for which, track in self.tracks.items()}
+        return {DAILY: self.track.export()}
 
 
 class WaterUsage:
@@ -355,7 +322,7 @@ class WaterUsage:
         track_daily: Callable[[Callable[[Any], None]], Callable[[], None]] | None = None,
         now: Callable[[], datetime] | None = None,
         statistic_factory: Callable[[str, str, str, str], Any] | None = None,
-        energy: Callable[[HomeAssistant, str, set[str]], Awaitable[str]] | None = None,
+        energy: Callable[[HomeAssistant, str], Awaitable[str]] | None = None,
         create_task: Callable[[Awaitable[Any]], Any] | None = None,
     ) -> None:
         self.coordinator = coordinator
@@ -373,18 +340,10 @@ class WaterUsage:
         self._create_task = create_task or (
             lambda coro: self.entry.async_create_background_task(self.hass, coro, "kohler_anthem_plus water usage")
         )
-        self.devices: dict[str, DeviceUsage] = {}
-        for controller in coordinator.controllers:
-            self.devices[controller.device_id] = DeviceUsage(
-                self, "hub", controller.device_id, controller.name,
-                lambda controller=controller: self._hub_running(controller),
-            )
-        for valve in coordinator.valves:
-            self.devices[valve.device_id] = DeviceUsage(
-                self, "valve", valve.device_id, valve.name,
-                lambda valve=valve: bool(getattr(valve.gcs_state, "is_running", False)),
-            )
-        self._remove_listener: Callable[[], None] | None = None
+        self.devices: dict[str, DeviceUsage] = {
+            device.device_id: DeviceUsage(self, kind, device.device_id, device.name)
+            for kind, device in usage_devices(coordinator)
+        }
         self._remove_daily: Callable[[], None] | None = None
         self._stopped = False
 
@@ -408,159 +367,98 @@ class WaterUsage:
             self.hass, _daily, hour=WATER_USAGE_DAILY_HOUR, minute=WATER_USAGE_DAILY_MINUTE, second=0
         )
 
-    def _hub_running(self, controller: Any) -> bool:
-        """Water on anywhere this controller can see: any valve on the account, or its own view.
-
-        The valve is the authority on water (`Controller.water_is_running` explains why the
-        controller's own view misses valve-started showers); the controller's view covers an
-        account whose valve is not listed.
-        """
-        if any(getattr(valve.gcs_state, "is_running", False) for valve in self.coordinator.valves):
-            return True
-        return controller.water_is_running is True
-
     # ------------------------------------------------------------------ #
-    # Switches
+    # The switch
     # ------------------------------------------------------------------ #
     def options(self) -> dict[str, Any]:
         return self.entry.options.get(CONF_WATER_USAGE) or {}
 
-    def is_on(self, device_id: str, which: str) -> bool:
+    def is_on(self, device_id: str) -> bool:
         device = self.devices.get(device_id)
-        return device is not None and device.switch(which)
+        return device is not None and device.switch()
 
-    async def async_set(self, device_id: str, which: str, on: bool) -> None:
-        """A switch turned on or off. Saved in the entry's options, read live from there."""
+    async def async_set(self, device_id: str, on: bool) -> None:
+        """The switch turned on or off. Saved in the entry's options, read live from there.
+
+        The device's options entry holds only `{"daily": on}` from then on: a `per_shower` key
+        an older build left there is dropped. A device with no switch raises `KeyError`.
+        """
         device = self.devices[device_id]
-        was_on = device.switch(which)
+        was_on = device.switch()
         options = dict(self.options())
-        options[device_id] = {**(options.get(device_id) or {}), which: on}
+        options[device_id] = {DAILY: on}
         self.hass.config_entries.async_update_entry(
             self.entry, options={**self.entry.options, CONF_WATER_USAGE: options}
         )
-        self._note("switch", device, switch=which, on=on, switches=device.switches())
+        self._note("switch", device, on=on)
         if on and not was_on:
-            if which == PER_SHOWER:
-                # Totals from before this switch went off are a stretch nobody asked to count.
-                track = device.tracks[which]
-                track.volume, track.seconds = None, {}
-                device.was_running = device.running()
-                await self._async_save()
-                self._create_task(self.async_read(device, SEED))
-            else:
-                # The daily switch writes whole days, so a stretch while it was off is filled
-                # like any other missing days.
-                self._create_task(self.async_read(device, FILL))
+            # Whole days only, so a stretch while it was off is filled like any missing days;
+            # an empty statistic imports the whole history.
+            self._create_task(self.async_read(device, FILL))
         if not on:
-            device.cancel("read" if which == PER_SHOWER else "fill")
-        if not device.active:
-            device.cancel("daily")
-        if not device.unseeded():
-            device.cancel("seed")
+            device.cancel()
         self._sync()
 
-    async def _async_prepare(self, device: DeviceUsage, track: Track) -> None:
-        """A switch's first read: Energy lists its water, and a per-shower switch's statistics exist.
-
-        Only the per-shower switch gets a 0 row: in a daily statistic, a row on today's date
-        would read as today written, and the day would be skipped when it closes.
-        """
-        if track.which == PER_SHOWER:
-            hour = hour_start(self._now())
-            try:
-                wrote = await track.water.async_ensure(hour)
-                await track.time.async_ensure(hour)
-                track.saved_unit = self.unit
-                self._note("statistics_ready", device, switch=track.which, created=wrote,
-                           water=track.water.statistic_id, time=track.time.statistic_id, unit=self.unit)
-            except Exception as err:  # noqa: BLE001 - the read still runs; the next write creates them
-                self._note("statistics_failed", device, switch=track.which, error=_describe(err))
-                _LOGGER.warning("%s: water usage statistics not created yet: %s", device.name, err)
+    async def _async_prepare(self, device: DeviceUsage) -> None:
+        """The switch's first read: the Energy dashboard lists its water."""
+        statistic_id = device.track.water.statistic_id
         try:
-            outcome = await self._energy(self.hass, track.water.statistic_id, set())
+            outcome = await self._energy(self.hass, statistic_id)
         except Exception as err:  # noqa: BLE001 - Home Assistant's internal API; never fatal
-            self._note("energy_failed", device, switch=track.which, error=_describe(err))
+            self._note("energy_failed", device, error=_describe(err))
             _LOGGER.warning(
                 "%s: could not add %s to the Energy dashboard; add it by hand under "
-                "individual water devices: %s", device.name, track.water.statistic_id, err,
+                "individual water devices: %s", device.name, statistic_id, err,
             )
             return
-        self._note("energy", device, switch=track.which, outcome=outcome, statistic=track.water.statistic_id)
+        self._note("energy", device, outcome=outcome, statistic=statistic_id)
 
     # ------------------------------------------------------------------ #
     # Lifecycle
     # ------------------------------------------------------------------ #
     async def async_start(self) -> None:
-        """Load the saved totals, convert a changed unit, and arm what the switches ask for."""
+        """Load the saved units and arm the 00:05 read if a switch is on.
+
+        Nothing is read here (owner, 2026-10-30: "Read at next"). A saved unit that is not the
+        account's is kept and noted: the recorder will not convert an integration's statistic
+        (its `change_statistics_unit` refuses any source but its own), and relabelling the rows
+        would mix gallons and litres in one sum (owner, 2026-11-02: freeze once it has rows).
+        """
         try:
             data = await self._store.async_load() or {}
         except Exception as err:  # noqa: BLE001 - start over rather than fail the integration
-            _LOGGER.warning("Water usage totals unreadable, starting over: %s", err)
+            _LOGGER.warning("Water usage state unreadable, starting over: %s", err)
             data = {}
         saved = data.get("devices") if isinstance(data, dict) else None
         for device_id, device in self.devices.items():
-            entry = (saved or {}).get(device_id) or {}
-            if "volume" in entry:
-                entry = {PER_SHOWER: entry}  # the first build's one set was the per-shower switch's
-            for which, track in device.tracks.items():
-                saved_track = entry.get(which)
-                track.load(saved_track if isinstance(saved_track, dict) else {})
-            device.was_running = device.running()
+            entry = (saved or {}).get(device_id) if isinstance(saved, dict) else None
+            daily = entry.get(DAILY) if isinstance(entry, dict) else None
+            device.track.load(daily if isinstance(daily, dict) else {})
         for device in self.devices.values():
-            for track in device.tracks.values():
-                if track.saved_unit and track.saved_unit != self.unit:
-                    await self._async_change_unit(device, track)
-            if device.unseeded():
-                self._arm(device, SEED, WATER_USAGE_SEED_DELAY_SECONDS)
+            if device.track.saved_unit and device.track.saved_unit != self.unit:
+                self._note("unit_kept", device, unit=device.track.saved_unit, account=self.unit)
+                _LOGGER.info(
+                    "%s: the Konnect account now uses %s; %s keeps %s while it has rows. Delete it "
+                    "to import it again in %s",
+                    device.name, self.unit, device.track.water.statistic_id, device.track.saved_unit, self.unit,
+                )
         self._sync()
-        self._note("started", None, unit=self.unit, on={
-            device.device_id: [which for which in SWITCHES if device.switch(which)]
-            for device in self.devices.values() if device.active
-        })
-
-    async def _async_change_unit(self, device: DeviceUsage, track: Track) -> None:
-        old = track.saved_unit
-        try:
-            await track.water.async_change_unit(old)
-        except Exception as err:  # noqa: BLE001 - e.g. no rows yet; nothing to convert
-            self._note("unit_change_failed", device, switch=track.which, old=old, new=self.unit,
-                       error=_describe(err))
-            _LOGGER.debug("%s: water usage unit not changed: %s", device.name, err)
-        else:
-            self._note("unit_changed", device, switch=track.which, old=old, new=self.unit)
-            _LOGGER.info("%s: %s converted from %s to %s", device.name, track.water.statistic_id, old, self.unit)
-        track.saved_unit = self.unit
-        await self._async_save()
+        self._note("started", None, unit=self.unit,
+                   on=[device.device_id for device in self.devices.values() if device.switch()])
 
     def stop(self) -> None:
         self._stopped = True
         for device in self.devices.values():
             device.cancel()
-        if self._remove_listener is not None:
-            self._remove_listener()
-            self._remove_listener = None
         if self._remove_daily is not None:
             self._remove_daily()
             self._remove_daily = None
 
     def _sync(self) -> None:
-        """Listen for showers and arm the 00:05 UTC timer only while a switch asks for them.
-
-        Either switch wants the timer: the daily one for its days, the per-shower one for its
-        closing read.
-        """
+        """Arm the 00:05 UTC timer only while a switch is on."""
         if self._stopped:
             return
-        want_listener = any(device.switch(PER_SHOWER) for device in self.devices.values())
-        if want_listener and self._remove_listener is None:
-            # What each device is doing now: tracked only while listening, so it may be stale.
-            for device in self.devices.values():
-                device.was_running = device.running()
-            self._remove_listener = self.coordinator.async_add_listener(self._on_update)
-        elif not want_listener and self._remove_listener is not None:
-            self._remove_listener()
-            self._remove_listener = None
-        want_daily = any(device.active for device in self.devices.values())
+        want_daily = any(device.switch() for device in self.devices.values())
         if want_daily and self._remove_daily is None:
             self._remove_daily = self._track_daily(self._on_daily)
         elif not want_daily and self._remove_daily is not None:
@@ -570,345 +468,244 @@ class WaterUsage:
     # ------------------------------------------------------------------ #
     # Triggers
     # ------------------------------------------------------------------ #
-    def _on_update(self) -> None:
-        """Valve running → stopped arms a read; water back on before it fires is a pause."""
-        for device in self.devices.values():
-            running = device.running()
-            if running == device.was_running:
-                continue
-            device.was_running = running
-            if not device.switch(PER_SHOWER):
-                continue
-            if running:
-                if device.pending.get("read") == SHOWER:
-                    device.cancel("read")
-                    self._note("water_on", device, read="cancelled, a pause")
-                continue
-            off_at = self._now()
-            self._arm(device, SHOWER, WATER_USAGE_READ_DELAY_SECONDS, off_at)
-            try:
-                seen: Any = self._water_seen(device)
-            except Exception as err:  # noqa: BLE001 - a journal detail must never stop the read
-                seen = {"error": _describe(err)}
-            self._note(
-                "water_off", device, read_in_s=WATER_USAGE_READ_DELAY_SECONDS,
-                read_at=_iso(off_at + timedelta(seconds=WATER_USAGE_READ_DELAY_SECONDS)), seen=seen,
-            )
-
-    def _water_seen(self, device: DeviceUsage) -> dict[str, Any]:
-        """What the stop was judged from: each valve's outlets as its last MQTT status gave them.
-
-        A valve runs while any outlet bit in its words' byte 3 is set (`GcsState.is_running`);
-        the controller also counts its own view. The raw message is in the MQTT capture at
-        the same moment.
-        """
-        seen: dict[str, Any] = {
-            "valves": {valve.device_id: _valve_seen(valve) for valve in self.coordinator.valves}
-        }
-        if device.kind == "hub":
-            controller = next((c for c in self.coordinator.controllers if c.device_id == device.device_id), None)
-            seen["controller_water_is_running"] = getattr(controller, "water_is_running", None)
-        return seen
-
     def _on_daily(self, _now: Any = None) -> None:
-        """00:05 UTC: one read per device, for both switches. A retry still pending skips it."""
+        """00:05 UTC: one read per device that is on. A retry still pending skips it."""
         for device in self.devices.values():
-            if device.active and "daily" not in device.timers:
-                self._fire(device, DAY, None)
+            if device.switch() and _SLOT[DAY] not in device.timers:
+                self._fire(device, DAY)
 
-    def _arm(self, device: DeviceUsage, trigger: str, delay: float, off_at: datetime | None = None) -> None:
+    def _arm(self, device: DeviceUsage, trigger: str, delay: float) -> None:
         if self._stopped:
             return
         slot = _SLOT[trigger]
         device.cancel(slot)
         device.pending[slot] = trigger
-        device.timers[slot] = self._call_later(delay, lambda: self._fire(device, trigger, off_at, slot))
+        device.timers[slot] = self._call_later(delay, lambda: self._fire(device, trigger, slot))
 
-    def _fire(self, device: DeviceUsage, trigger: str, off_at: datetime | None, slot: str | None = None) -> None:
+    def _fire(self, device: DeviceUsage, trigger: str, slot: str | None = None) -> None:
         if slot is not None:
             device.timers.pop(slot, None)
             device.pending.pop(slot, None)
         if not self._stopped:
-            self._create_task(self.async_read(device, trigger, off_at))
+            self._create_task(self.async_read(device, trigger))
 
     # ------------------------------------------------------------------ #
     # The read
     # ------------------------------------------------------------------ #
-    async def async_read(self, device: DeviceUsage, trigger: str, off_at: datetime | None = None) -> None:
-        """One usage read for `device`. `off_at` is when the shower it is for ended."""
+    async def async_read(self, device: DeviceUsage, trigger: str) -> None:
+        """One read for `device`: plan, import if a statistic is empty, then the days in chunks."""
         async with device.lock:
-            await self._async_read(device, trigger, off_at)
+            await self._async_read(device, trigger)
 
-    async def _async_read(self, device: DeviceUsage, trigger: str, off_at: datetime | None) -> None:
-        if self._stopped:
+    async def _async_read(self, device: DeviceUsage, trigger: str) -> None:
+        if self._stopped or not device.switch():
             return
-        if trigger in _SEEDS:
-            targets = device.unseeded()
-        else:
-            targets = [device.tracks[which] for which in _TRACKS[trigger] if device.switch(which)]
-        if not targets:
-            return
-        if trigger in (*_SEEDS, FILL):
-            # Under the read's lock, so a shower read cannot write between the check and the 0 row.
-            for track in targets:
-                await self._async_prepare(device, track)
+        if trigger == FILL:
+            # Under the read's lock, before anything is written.
+            await self._async_prepare(device)
         requested_at = self._now()
         if trigger in (FILL, FILL_RETRY) and _before_daily_read(requested_at):
             # Turned on in the minutes before 00:05 UTC: yesterday may not be whole yet (the
-            # controller files a shower about 2 minutes after water off), and a fill now would
+            # controller files a shower about 2 minutes after water off), and a read now would
             # plan other days than the 00:05 read seconds later. If the recorder had not saved
             # this one's rows by then, that read would start its running sum again from the
             # wrong row. So the 00:05 read does it all.
-            self._note("fill_waits", device, switch=DAILY, trigger=trigger, until="00:05 UTC")
+            self._note("fill_waits", device, trigger=trigger, until="00:05 UTC")
             return
         today = requested_at.astimezone(timezone.utc).date()
-        from_date, to_date = usage_window(today)
-        plan: dict[str, Any] | None = None
-        retry = False
-        if any(track.which == DAILY for track in targets):
-            try:
-                plan = await self._async_fill_plan(device.tracks[DAILY], today - timedelta(days=1))
-            except Exception as err:  # noqa: BLE001 - the recorder could not say; the retry asks again
-                targets = [track for track in targets if track.which != DAILY]
-                if not targets:
-                    self._read_failed(device, trigger, off_at, requested_at, err, None, stage="statistics")
-                    return
-                # The per-shower closing read needs no plan: it goes ahead, and the retry
-                # serves both.
-                self._note("read_failed", device, trigger=trigger, stage="statistics", switch=DAILY,
-                           requested_at=_iso(requested_at), error=_describe(err), switches=device.switches())
-                retry = True
-            # With no plan (it failed above), the per-shower closing read goes ahead alone.
-            if plan is not None and (plan["water"]["days"] or plan["time"]["days"]):
-                from_date = min([from_date, *plan["water"]["days"], *plan["time"]["days"]])
-            elif plan is not None:
-                # Every closed day is written: the daily switch needs no request.
-                targets = [track for track in targets if track.which != DAILY]
-                self._note("up_to_date", device, switch=DAILY, trigger=trigger, plan=plan)
-                if not targets:
-                    return
-        self._note("request", device, trigger=trigger, for_switches=[t.which for t in targets],
-                   from_date=from_date, to_date=to_date, **({"plan": plan} if plan else {}))
+        yesterday = today - timedelta(days=1)
+        try:
+            plan = await self._async_plan(device.track)
+        except Exception as err:  # noqa: BLE001 - the recorder could not say; the retry asks again
+            self._read_failed(device, trigger, requested_at, err, None, stage="statistics")
+            return
+        if any(plan[name]["start"] is None for name in _STATISTICS):
+            if not await self._async_import_start(device, trigger, plan, today, requested_at):
+                return
+        for name in _STATISTICS:
+            if plan[name]["start"] is not None:  # an empty statistic with no water stays empty
+                plan[name]["days"] = days_between(plan[name]["start"], yesterday)
+        wanted = [name for name in _STATISTICS if plan[name]["days"]]
+        if not wanted:
+            self._note("up_to_date", device, trigger=trigger, plan=_plan_summary(plan))
+            return
+        first = min(plan[name]["start"] for name in wanted)
+        await self._async_chunks(device, trigger, plan, chunks(first, today, WATER_USAGE_CHUNK_DAYS), requested_at)
+
+    async def _async_plan(self, track: Track) -> dict[str, dict[str, Any]]:
+        """Where each statistic starts, from its own newest row, read fresh.
+
+        Rows → the day after the newest. No rows → `start` None: the import decides it. Each
+        statistic is planned on its own, so a shower time that failed to write is caught up
+        without writing the water again.
+
+        The water's unit is settled here: the saved one while it has rows, else the account's,
+        so a statistic the owner deleted is imported again in the account's unit.
+        """
+        plan: dict[str, dict[str, Any]] = {}
+        for name in _STATISTICS:
+            last = await track.statistic(name).async_newest()
+            newest = last["start"].astimezone(timezone.utc).date() if last else None
+            plan[name] = {
+                "newest": newest,
+                "start": newest + timedelta(days=1) if newest else None,
+                "importing": False,
+                "days": [],
+            }
+        track.water.unit = (track.saved_unit or self.unit) if plan["water"]["newest"] else self.unit
+        return plan
+
+    async def _async_import_start(
+        self, device: DeviceUsage, trigger: str, plan: dict[str, dict[str, Any]], today: date,
+        requested_at: datetime,
+    ) -> bool:
+        """One month read for the statistics with no rows: they start on the first of the
+        first month with water. False when the read ends here: a failure, or no water ever
+        with nothing else to catch up. With no water, a statistic that has rows is still
+        caught up (owner, 2026-11-02: "Carry on"); the empty one keeps no start."""
+        empty = [name for name in _STATISTICS if plan[name]["start"] is None]
+        to_date = today.isoformat()
         payload: Any = None
         try:
-            payload = await self.coordinator.client.async_get_usage(device.kind, device.device_id, from_date, to_date)
-            totals = parse_usage(payload, device.kind)
-            if totals is None:
+            payload = await self.coordinator.client.async_get_usage(
+                device.kind, device.device_id, WATER_USAGE_IMPORT_FROM, to_date, interval="Month"
+            )
+            months = parse_months(payload, device.kind)
+            if months is None:
                 raise ValueError("the reply carried no usage list")
-        except Exception as err:  # noqa: BLE001 - every failure is logged; a later read catches up
-            self._read_failed(device, trigger, off_at, requested_at, err, payload)
-            return
-        heard = {"requested_at": _iso(requested_at), "answered_in_s": self._since(requested_at),
-                 "reply": _reply(payload), "switches": device.switches()}
-        volume = {day: litres for day, (litres, _s) in totals.items()}
-        seconds = {day: secs for day, (_l, secs) in totals.items()}
-        placed = self._placement(trigger, off_at, requested_at)
-        for track in targets:
-            if track.which == DAILY:
-                retry |= await self._async_fill(device, track, trigger, plan, volume, seconds, totals, heard)
-            elif trigger in _CLOSING:
-                retry |= await self._async_close(device, track, trigger, today, volume, seconds, placed, totals, heard)
-            else:
-                await self._async_count(device, track, trigger, volume, seconds, placed, totals, heard)
+        except Exception as err:  # noqa: BLE001 - logged; the retry asks again
+            self._read_failed(device, trigger, requested_at, err, payload, stage="import",
+                              interval="Month", from_date=WATER_USAGE_IMPORT_FROM, to_date=to_date)
+            return False
+        first_month = first_month_with_water(months)
+        heard = {"interval": "Month", "from_date": WATER_USAGE_IMPORT_FROM, "to_date": to_date,
+                 "requested_at": _iso(requested_at), "answered_in_s": self._since(requested_at),
+                 "reply": _reply(payload)}
+        if first_month is None:
+            # Never any water, or Kohler has none: not a failure, so no retry. A 0 row now
+            # would read as days written; the next 00:05 read asks again.
+            self._note("no_history", device, trigger=trigger, statistics=empty, **heard)
+            return len(empty) < len(_STATISTICS)
+        start = date.fromisoformat(f"{first_month}-01")
+        for name in empty:
+            plan[name]["start"] = start
+            plan[name]["importing"] = True
+        self._note("import", device, trigger=trigger, first_month=first_month, statistics=empty,
+                   **{"from": start.isoformat()}, **heard)
+        return True
+
+    async def _async_chunks(
+        self, device: DeviceUsage, trigger: str, plan: dict[str, dict[str, Any]],
+        ranges: list[tuple[str, str]], requested_at: datetime,
+    ) -> None:
+        """Request each chunk oldest first and write it as it arrives.
+
+        A failed request, a day the reply leaves out, or a failed write arms the one retry;
+        what was written before stays, and the retry plans from the new newest row.
+        """
+        track = device.track
+        wanted = {name: set(plan[name]["days"]) for name in _STATISTICS}
+        # Importing and no row yet: zero days are skipped until the first day with water.
+        waiting = {name: plan[name]["importing"] for name in _STATISTICS}
+        stopped: dict[str, Any] = {}
+        wrote = False
+        retry = False
+        for number, (from_date, to_date) in enumerate(ranges, 1):
+            if self._stopped or not device.switch():
+                break  # off or unloaded mid-import: no more requests, no retry; what was written stays
+            chunk = f"{number}/{len(ranges)}"
+            days = days_between(date.fromisoformat(from_date), date.fromisoformat(to_date))
+            targets = [name for name in _STATISTICS if name not in stopped and wanted[name] & set(days)]
+            if not targets:
+                continue
+            self._note("request", device, trigger=trigger, interval="Day", from_date=from_date, to_date=to_date,
+                       chunk=chunk, plan=_plan_summary(plan), **{"for": targets})
+            chunk_at = self._now()
+            payload: Any = None
+            try:
+                payload = await self.coordinator.client.async_get_usage(
+                    device.kind, device.device_id, from_date, to_date, interval="Day"
+                )
+                totals = parse_usage(payload, device.kind)
+                if totals is None:
+                    raise ValueError("the reply carried no usage list")
+            except Exception as err:  # noqa: BLE001 - logged; the retry continues from the newest row
+                self._read_failed(device, trigger, chunk_at, err, payload, chunk=chunk,
+                                  interval="Day", from_date=from_date, to_date=to_date)
+                break  # `_read_failed` armed the retry
+            rows: dict[str, list[dict[str, Any]]] = {}
+            chunk_stopped: dict[str, Any] = {}
+            for name in targets:
+                scale = _water_factor(track.water.unit) if name == "water" else 1 / 60
+                index = 0 if name == "water" else 1
+                points: list[tuple[datetime, float]] = []
+                for day in days:
+                    if day not in wanted[name]:
+                        continue
+                    if day not in totals:
+                        chunk_stopped[name] = {"day": day, "error": "the reply left this day out"}
+                        break
+                    if waiting[name] and totals[day][0] == 0:  # WATER:import-start
+                        continue
+                    waiting[name] = False
+                    points.append((day_noon(day), totals[day][index] * scale))
+                if points:
+                    try:
+                        written = await track.statistic(name).async_add_rows(points)
+                    except Exception as err:  # noqa: BLE001 - logged; the retry or the next read writes it
+                        first_day = points[0][0].date().isoformat()
+                        chunk_stopped[name] = {"day": first_day, "error": _describe(err)}
+                        _LOGGER.warning("%s: %s from %s not written; the next read retries it: %s",
+                                        device.name, name, first_day, err)
+                        written = []
+                    if written:
+                        wrote = True
+                    rows[name] = [{"day": row["start"].date().isoformat(), "start": row["start"].isoformat(),
+                                   "state": row["state"], "sum": row["sum"]} for row in written]
+            stopped.update(chunk_stopped)
+            if chunk_stopped:
+                retry = True
+            self._note(
+                "filled", device, trigger=trigger, chunk=chunk, from_date=from_date, to_date=to_date,
+                statistics={name: {"statistic": track.statistic(name).statistic_id,
+                                   "unit": track.statistic(name).unit} for name in _STATISTICS},
+                rows=rows, stopped=chunk_stopped, totals=totals, requested_at=_iso(chunk_at),
+                answered_in_s=self._since(chunk_at), reply=_reply(payload),
+            )
+            if len(stopped) == len(_STATISTICS):
+                break
+        if wrote:
+            track.saved_unit = track.water.unit
+            await self._async_save()
         if retry:
-            self._arm_retry(device, trigger, off_at)
-        if not device.unseeded():
-            device.cancel("seed")
+            self._arm_retry(device, trigger)
 
     def _read_failed(
-        self, device: DeviceUsage, trigger: str, off_at: datetime | None, requested_at: datetime,
-        err: BaseException, payload: Any, stage: str = "request",
+        self, device: DeviceUsage, trigger: str, requested_at: datetime, err: BaseException, payload: Any,
+        stage: str = "request", chunk: str | None = None, **fields: Any,
     ) -> None:
-        self._note("read_failed", device, trigger=trigger, stage=stage, requested_at=_iso(requested_at),
-                   answered_in_s=self._since(requested_at), error=_describe(err),
-                   reply=_reply(payload), switches=device.switches())
-        _LOGGER.debug("%s: water usage read failed (%s): %s", device.name, trigger, err)
-        self._arm_retry(device, trigger, off_at)
+        self._note("read_failed", device, trigger=trigger, stage=stage, chunk=chunk,
+                   requested_at=_iso(requested_at), answered_in_s=self._since(requested_at),
+                   error=_describe(err), reply=_reply(payload), **fields)
+        _LOGGER.debug("%s: water usage read failed (%s, %s): %s", device.name, trigger, stage, err)
+        self._arm_retry(device, trigger)
 
-    def _arm_retry(self, device: DeviceUsage, trigger: str, off_at: datetime | None) -> None:
+    def _arm_retry(self, device: DeviceUsage, trigger: str) -> None:
         """One retry, 5 minutes later; a retry that fails is not retried again."""
         retry = _RETRY.get(trigger)
         if retry is not None and _SLOT[retry] not in device.timers:
-            self._arm(device, retry, WATER_USAGE_RETRY_SECONDS, off_at)
-
-    async def _async_fill_plan(self, track: Track, yesterday: date) -> dict[str, Any]:
-        """Which closed days each daily statistic still needs, from its own newest row, read fresh.
-
-        Each statistic is planned on its own, so a shower time that failed to write is caught
-        up without writing the water again.
-        """
-        plan: dict[str, Any] = {}
-        for name, statistic in (("water", track.water), ("time", track.time)):
-            last = await statistic.async_newest()
-            newest = last["start"].astimezone(timezone.utc).date() if last else None
-            days, left_out = missing_days(newest, yesterday)
-            plan[name] = {
-                "newest": newest.isoformat() if newest else None,
-                "days": days,
-                "left_out": {"from": left_out[0], "to": left_out[-1], "days": len(left_out)} if left_out else None,
-            }
-        return plan
-
-    async def _async_fill(
-        self, device: DeviceUsage, track: Track, trigger: str, plan: dict[str, Any],
-        volume: dict[str, float], seconds: dict[str, float], totals: dict[str, Any], heard: dict[str, Any],
-    ) -> bool:
-        """The daily switch: write each missing closed day whole, oldest first, at noon UTC.
-
-        Returns True when a day is left for the retry: the reply left it out, or its write
-        failed. Either stops that statistic there, so its rows stay in order and the next read
-        finds the same day still missing. A day written again on top of the row before it
-        rewrites its own row with the same figures, so an overlapping read cannot count it twice.
-        """
-        factor = self._water_factor
-        rows: dict[str, list[dict[str, Any]]] = {"water": [], "time": []}
-        stopped: dict[str, Any] = {}
-        for name, statistic, values, scale in (
-            ("water", track.water, volume, factor),
-            ("time", track.time, seconds, 1 / 60),
-        ):
-            for day in plan[name]["days"]:
-                if day not in values:
-                    stopped[name] = {"day": day, "error": "the reply left this day out"}
-                    break
-                try:
-                    row = await statistic.async_add(day_noon(day), values[day] * scale)
-                except Exception as err:  # noqa: BLE001 - logged; the retry or the next day's read writes it
-                    stopped[name] = {"day": day, "error": _describe(err)}
-                    _LOGGER.warning("%s: daily %s for %s not written; the next read retries it: %s",
-                                    device.name, name, day, err)
-                    break
-                rows[name].append({"day": day, "start": row["start"].isoformat(),
-                                   "state": row["state"], "sum": row["sum"]})
-        if rows["water"]:
-            track.saved_unit = self.unit
-            await self._async_save()
-        self._note(
-            "filled", device, switch=DAILY, trigger=trigger, totals=totals, plan=plan,
-            statistics={"water": {"statistic": track.water.statistic_id, "unit": track.water.unit},
-                        "time": {"statistic": track.time.statistic_id, "unit": track.time.unit}},
-            rows=rows, stopped=stopped, **heard,
-        )
-        return bool(stopped)
-
-    async def _async_close(
-        self, device: DeviceUsage, track: Track, trigger: str, today: date, volume: dict[str, float],
-        seconds: dict[str, float], placed: Callable[[str], datetime], totals: dict[str, Any], heard: dict[str, Any],
-    ) -> bool:
-        """The per-shower switch's closing read: what of the closed day it has not counted yet.
-
-        Only that day is folded, and its rise goes in 23:00 UTC of it; today's rise is left
-        for the next shower. A switch with no starting totals takes them from the closed day
-        and today instead, as any first read does. Returns True when the reply left the closed
-        day out or its water could not be written, so the read is retried: the totals were not
-        moved, so the retry adds the same litres once.
-        """
-        closed = (today - timedelta(days=1)).isoformat()
-        if closed not in volume:
-            self._note("closing_read_failed", device, switch=track.which, trigger=trigger, day=closed,
-                       error="the reply left the closed day out", totals=totals, **heard)
-            return True
-        keep = {closed} if track.volume is not None else {closed, today.isoformat()}
-        return not await self._async_count(
-            device, track, trigger, {day: v for day, v in volume.items() if day in keep},
-            {day: s for day, s in seconds.items() if day in keep}, placed, totals, heard, event="closing_read",
-        )
-
-    async def _async_count(
-        self, device: DeviceUsage, track: Track, trigger: str, volume: dict[str, float],
-        seconds: dict[str, float], placed: Callable[[str], datetime], totals: dict[str, Any],
-        heard: dict[str, Any], event: str = "read",
-    ) -> bool:
-        """Add the per-shower switch's rise since its own last read, then save its new totals.
-
-        Returns False when the water could not be written, so its totals were not moved.
-        """
-        if track.volume is None:
-            # The starting totals: everything up to now is history, not something to add.
-            if trigger not in _SEEDS:
-                # The seed failed and this read came first: the statistics and the Energy
-                # entry the seed would have made are made here. Still under the read's lock.
-                await self._async_prepare(device, track)
-            track.volume, track.seconds = volume, seconds
-            await self._async_save()
-            self._note("seeded", device, switch=track.which, trigger=trigger, totals=totals, **heard)
-            return True
-        added_litres, new_volume = fold(track.volume, volume)
-        added_seconds, new_seconds = fold(track.seconds, seconds)
-        rows: dict[str, Any] = {}
-        if added_litres:
-            # The statistic first and the totals after: a write that fails leaves the totals
-            # where they were, so the next read adds these litres instead of losing them.
-            try:
-                rows["water"] = await self._async_write(track.water, placed, added_litres, self._water_factor)
-            except Exception as err:  # noqa: BLE001 - logged; the next read retries it
-                self._note("statistic_failed", device, switch=track.which, trigger=trigger,
-                           added_l=sum(added_litres.values()), error=_describe(err), **heard)
-                _LOGGER.warning("%s: water usage not written; the next read retries it: %s", device.name, err)
-                return False
-            track.saved_unit = self.unit
-        if added_seconds:
-            # Shower time is the lesser figure: a failure here loses minutes rather than
-            # holding back litres that were written, which would count them twice next time.
-            try:
-                rows["time"] = await self._async_write(track.time, placed, added_seconds, 1 / 60)
-            except Exception as err:  # noqa: BLE001
-                self._note("statistic_failed", device, switch=track.which, trigger=trigger,
-                           added_s=sum(added_seconds.values()), error=_describe(err))
-                _LOGGER.warning("%s: shower time not written: %s", device.name, err)
-        track.volume, track.seconds = new_volume, new_seconds
-        await self._async_save()
-        statistics = {"water": track.water, "time": track.time}
-        self._note(
-            event, device, switch=track.which, trigger=trigger, totals=totals,
-            added_l=round(sum(added_litres.values()), 3), added_s=round(sum(added_seconds.values()), 3),
-            rows={name: {"statistic": statistics[name].statistic_id, "unit": statistics[name].unit,
-                         "start": row["start"].isoformat(), "state": row["state"], "sum": row["sum"]}
-                  for name, row in rows.items()},
-            **heard,
-        )
-        return True
-
-    @property
-    def _water_factor(self) -> float:
-        """Kohler's litres into the water statistic's unit."""
-        return GALLONS_PER_LITRE if self.unit == UNIT_GALLONS else 1.0
+            self._arm(device, retry, WATER_USAGE_RETRY_SECONDS)
 
     def _since(self, moment: datetime) -> float:
         return round((self._now() - moment).total_seconds(), 3)
 
-    def _placement(self, trigger: str, off_at: datetime | None, requested_at: datetime) -> Callable[[str], datetime]:
-        """Which hour each day's rise goes into.
-
-        A shower's read: the hour the shower ended, whatever day the rise is on — litres that
-        arrive late ride with the next shower. The closing read: 23:00 UTC of the closed day.
-        Any other read that writes (a seed writes nothing): 23:00 UTC of the day the rise
-        belongs to, or this hour if that is still ahead. The daily switch places its own rows
-        (`day_noon`).
-        """
-        if trigger in (SHOWER, SHOWER_RETRY):
-            hour = hour_start(off_at or requested_at)
-            return lambda _day: hour
-        now_hour = hour_start(requested_at)
-        return lambda day: min(day_end_hour(day), now_hour)
-
-    async def _async_write(
-        self, statistic: Any, placed: Callable[[str], datetime], added: dict[str, float], factor: float
-    ) -> dict[str, Any]:
-        """Write each day's rise, oldest first, into the hour `placed` gives it."""
-        row: dict[str, Any] = {}
-        for day in sorted(added):
-            row = await statistic.async_add(placed(day), added[day] * factor)
-        return row
-
     async def _async_save(self) -> None:
-        """Save every device's totals. A failure keeps them in memory: nothing is counted twice
-        while Home Assistant runs, and only a restart before the next good save could."""
+        """Save every device's unit. A failure keeps it in memory; the next save tries again."""
         data = {"devices": {device_id: device.export() for device_id, device in self.devices.items()}}
         try:
             await self._store.async_save(data)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Water usage totals not saved: %s", err)
+            _LOGGER.warning("Water usage state not saved: %s", err)
 
     def _note(self, event: str, device: DeviceUsage | None, **fields: Any) -> None:
         journals = getattr(self.coordinator, "journals", None)
@@ -919,29 +716,39 @@ class WaterUsage:
         journals.note(JOURNAL, event, **fields)
 
     def diagnostics(self) -> dict[str, Any]:
-        """For the diagnostics download: switches, statistics and saved totals. No secrets."""
+        """For the diagnostics download: each device's switch and statistics. No secrets."""
         return {
             device.device_id: {
                 "kind": device.kind,
-                "switches": device.switches(),
-                "unit": self.unit,
-                "counts": {
-                    which: {
-                        "water_statistic": track.water.statistic_id,
-                        "time_statistic": track.time.statistic_id,
-                        # The daily switch keeps no totals; its statistic is its record.
-                        **({"volume": track.volume, "seconds": track.seconds} if which == PER_SHOWER else {}),
-                    }
-                    for which, track in device.tracks.items()
-                },
+                "on": device.switch(),
+                "unit": device.track.water.unit,
+                "account_unit": self.unit,
+                "water_statistic": device.track.water.statistic_id,
+                "time_statistic": device.track.time.statistic_id,
                 "pending": dict(device.pending),
             }
             for device in self.devices.values()
         }
 
 
-def _days(raw: dict[str, Any]) -> dict[str, float]:
-    return {str(day): float(value) for day, value in raw.items() if _number(value)}
+def _plan_summary(plan: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The plan as the journal shows it: dates as ISO strings, the days as a range and a count."""
+    summary: dict[str, Any] = {}
+    for name, entry in plan.items():
+        days = entry.get("days") or []
+        summary[name] = {
+            "newest": entry["newest"].isoformat() if entry.get("newest") else None,
+            "importing": entry.get("importing", False),
+            "from": days[0] if days else None,
+            "to": days[-1] if days else None,
+            "days": len(days),
+        }
+    return summary
+
+
+def _water_factor(unit: str) -> float:
+    """Kohler's litres into the water statistic's unit."""
+    return GALLONS_PER_LITRE if unit == UNIT_GALLONS else 1.0
 
 
 def _before_daily_read(moment: datetime) -> bool:
@@ -965,19 +772,3 @@ def _reply(payload: Any) -> Any:
     if isinstance(payload, dict):
         return {key: value for key, value in payload.items() if key != "tenantId"}
     return payload
-
-
-def _valve_seen(valve: Any) -> dict[str, Any]:
-    state = getattr(valve, "gcs_state", None)
-    seen: dict[str, Any] = {"running": bool(getattr(state, "is_running", False))}
-    for name in ("valve1", "valve2"):
-        word = getattr(state, name, None)
-        mask = getattr(word, "outlet_mask", None)
-        if isinstance(mask, int):
-            seen[f"{name}_outlets"] = f"0x{mask:02X}"
-            seen[f"{name}_paused"] = bool(getattr(word, "paused", False))
-    last = getattr(state, "last_update", None)
-    if isinstance(last, (int, float)):
-        seen["last_update"] = _iso(datetime.fromtimestamp(last, timezone.utc))
-    return seen
-
