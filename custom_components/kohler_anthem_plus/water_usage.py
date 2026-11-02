@@ -1,10 +1,10 @@
-"""The "Water usage" switch: shower water and shower time into Home Assistant's statistics.
+"""The "Water usage" switch: shower water into Home Assistant's statistics.
 
 **Opt-in, per device, off by default.** Every Anthem Plus controller gets one **Water usage**
 switch. An Anthem valve gets one only on an account with no controller: with a controller on
 the account, the controller's history already counts the valve's water (owner, 2026-11-01:
 "for combo user, only shows water usage inside hub"), so `usage_devices` lists the controllers
-alone. Two valves on an account with no controller are two devices with two statistics each.
+alone. Two valves on an account with no controller are two devices with a statistic each.
 Off: no request is ever made.
 
 **Each closed UTC day is written whole**, exactly as Kohler reports it, one row at noon UTC of
@@ -24,14 +24,19 @@ oldest first, each written as it arrives. The first row is the first day with wa
 Month reply with no water at all writes nothing into the empty statistic and is not retried;
 the next 00:05 read asks again. The other statistic, if it has rows, is caught up all the same.
 
-**Where it goes.** Two external statistics per device, named after it:
-`kohler_anthem_plus:water_daily_<device>` and `…:shower_time_daily_<device>` — the ids and
-names the daily switch has always had, so the statistics and the Energy entry carry on. Water
+**Where it goes.** An external statistic per device, named after it:
+`kohler_anthem_plus:water_daily_<device>` — the id and name the daily switch has always had,
+so the statistic and the Energy entry carry on. Water
 is in litres, or US gallons on a "Standard" account (the account's own `water_units`), and
 keeps the unit it was first written in: the recorder converts only its own statistics, never
 an integration's, so a changed account unit is not followed until the statistic is deleted
-and imported again. Time is minutes, from `onDuration`. Turning the switch on adds its water statistic to the Energy
-dashboard as an **individual water device**, unless it is already there.
+and imported again. Turning the switch on adds its water statistic to the Energy dashboard as
+an **individual water device**, unless it is already there.
+
+**Shower time is off** (`WATER_USAGE_SHOWER_TIME`; owner, 2026-11-02: no time statistic without
+a place to show it, as Energy shows water). The code is kept: on, a second statistic,
+`…:shower_time_daily_<device>` in minutes from `onDuration`, is planned and written beside the
+water, each on its own.
 
 **Turning the switch on reads at once**, except between 00:00 and 00:05 UTC, when it leaves
 the read to the 00:05 one. A restart reads nothing (owner, 2026-10-30: "Read at next"); the
@@ -78,6 +83,7 @@ from .const import (
     WATER_USAGE_DAILY_MINUTE,
     WATER_USAGE_IMPORT_FROM,
     WATER_USAGE_RETRY_SECONDS,
+    WATER_USAGE_SHOWER_TIME,
     WATER_USAGE_STORE_VERSION,
 )
 
@@ -106,8 +112,9 @@ FILL, FILL_RETRY = "daily_on", "daily_on_retry"
 _RETRY = {DAY: DAY_RETRY, FILL: FILL_RETRY}
 _SLOT = {DAY: "daily", DAY_RETRY: "daily", FILL: "fill", FILL_RETRY: "fill"}
 
-#: The two statistics of a device, by the name the plan and the journal use.
-_STATISTICS = ("water", "time")
+#: The statistics a device writes, by the name the plan and the journal use. Shower time is
+#: off (`WATER_USAGE_SHOWER_TIME`): its statistic is named but never written.
+_STATISTICS = ("water", "time") if WATER_USAGE_SHOWER_TIME else ("water",)
 
 
 def usage_devices(coordinator: Any) -> list[tuple[str, Any]]:
@@ -724,7 +731,7 @@ class WaterUsage:
                 "unit": device.track.water.unit,
                 "account_unit": self.unit,
                 "water_statistic": device.track.water.statistic_id,
-                "time_statistic": device.track.time.statistic_id,
+                "time_statistic": device.track.time.statistic_id if "time" in _STATISTICS else None,
                 "pending": dict(device.pending),
             }
             for device in self.devices.values()
