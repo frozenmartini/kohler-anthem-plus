@@ -724,3 +724,8 @@ WATER_USAGE_IMPORT_FROM = "2022-01-01"
 # Days per `Interval=Day` request when importing or catching up. 124 days in one reply were
 # accepted on 2026-11-01; 120 keeps a margin.
 WATER_USAGE_CHUNK_DAYS = 120
+# The shower time statistic (`…:shower_time_daily_<device>`, minutes from `onDuration`) is off:
+# the switch writes water only. Owner, 2026-11-02: "I don't want to create time statistic
+# without having proper place to show like water consumption." The code is kept; True brings
+# it back, ids and names unchanged.
+WATER_USAGE_SHOWER_TIME = False

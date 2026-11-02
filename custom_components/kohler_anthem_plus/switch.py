@@ -46,6 +46,7 @@ from .const import (
     WARMUP_AUTO_RESTORE_ON,
     WATER_USAGE_DAILY_HOUR,
     WATER_USAGE_DAILY_MINUTE,
+    WATER_USAGE_SHOWER_TIME,
 )
 from .coordinator import (
     Controller,
@@ -737,8 +738,8 @@ class _WaterUsageSwitch(SwitchEntity):
 
     On: at 00:05 UTC every closed UTC day after the statistic's newest row is written whole,
     and the first time, with the statistic empty, the device's whole history is imported. The
-    device's water and shower time go into its two statistics, and its water is added to the
-    Energy dashboard when turned on. Off: no request is made. A controller always has one; a
+    device's water goes into its statistic (shower time is off, `WATER_USAGE_SHOWER_TIME`), and
+    is added to the Energy dashboard when turned on. Off: no request is made. A controller always has one; a
     valve only on an account with no controller (`usage_devices`).
 
     The state lives in the entry's options (`CONF_WATER_USAGE`), reload-ignored, so a toggle
@@ -771,12 +772,14 @@ class _WaterUsageSwitch(SwitchEntity):
         if device is None:
             return {}
         daily = f"{WATER_USAGE_DAILY_HOUR:02d}:{WATER_USAGE_DAILY_MINUTE:02d} UTC"
-        return {
+        attrs: dict[str, Any] = {
             "reads": f"{daily}, every closed day; the whole history when first turned on",
             "water_statistic": device.track.water.statistic_id,
-            "shower_time_statistic": device.track.time.statistic_id,
             "unit": device.track.water.unit,
         }
+        if WATER_USAGE_SHOWER_TIME:
+            attrs["shower_time_statistic"] = device.track.time.statistic_id
+        return attrs
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self.coordinator.water_usage.async_set(self._device_id, True)

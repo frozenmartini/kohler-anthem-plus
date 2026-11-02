@@ -181,7 +181,7 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Status` | sensor | `Water Running`, `Paused`, `Warming Up`, `Idle` |
 | `At Temperature` | binary sensor | Whether the water has reached its setpoint |
 | `Zone 3 Temperature` / `Zone 4 Temperature` | sensor | **Only with a second valve body.** Read-only: the temperature the valve reports for that zone of the second body. They appear when the valve first reports a second body and stay from then on — see [Two valve bodies](#known-limitations) |
-| `Water usage` | switch (configuration) | **Off by default.** Water used and shower time into Home Assistant's statistics and the Energy dashboard, read from the valve's usage history. **Valve-only accounts only:** when the account has an Anthem+ controller, the controller's switch is the one to use. See [Water usage](#water-usage) |
+| `Water usage` | switch (configuration) | **Off by default.** Water used into Home Assistant's statistics and the Energy dashboard, read from the valve's usage history. **Valve-only accounts only:** when the account has an Anthem+ controller, the controller's switch is the one to use. See [Water usage](#water-usage) |
 
 ### Anthem+ controller
 
@@ -914,8 +914,8 @@ the Kohler cloud.
 ### Water usage
 
 One switch on each device page, called **Water usage**, under **Configuration**, **off by
-default**. Turned on, it puts your water and shower time into Home Assistant's statistics,
-and the water into the **Energy dashboard**. The numbers are Kohler's own — measured by the
+default**. Turned on, it puts your water into Home Assistant's statistics and the **Energy
+dashboard**. The numbers are Kohler's own — measured by the
 valve's flow sensor, the same litres the Konnect app's usage screen shows — read from the
 device's usage history.
 
@@ -955,8 +955,9 @@ already written stay and the retry continues from the newest one.
 * **Ours, from an earlier build:** it is the same statistic, and the switch carries on from
   its newest row, so nothing is counted twice. The earlier build kept only a few days, so the
   older history is not there. To bring all of it in, open **Settings → Tools → Statistics**,
-  find `<device> water usage daily` and `<device> shower time daily`, and delete them; the
-  switch then writes them whole (turn it off and on, or wait for 00:05 UTC). Home Assistant
+  find `<device> water usage daily`, and delete it; the switch then writes it whole (turn it
+  off and on, or wait for 00:05 UTC). The earlier build's `<device> shower time daily` is no
+  longer kept up (below); delete it too. Home Assistant
   has no way to delete only a date range, so it is all or nothing.
 * **Another integration's** (a meter, a template, a different Kohler integration): take it out
   of the Energy settings so the same water is not counted twice. Its data stays in Home
@@ -964,29 +965,31 @@ already written stay and the retry continues from the newest one.
 
 **What you get, per device:**
 
-| | Water | Shower time |
-|---|---|---|
-| **Water usage** | `<device> water usage daily`, `kohler_anthem_plus:water_daily_<device id>` | `<device> shower time daily`, `kohler_anthem_plus:shower_time_daily_<device id>` |
+| | Water |
+|---|---|
+| **Water usage** | `<device> water usage daily`, `kohler_anthem_plus:water_daily_<device id>` |
 
-The names still say "daily" because they are the names this switch has always used for its
-daily rows; keeping them means a statistic from the earlier build is the same statistic, and
-your Energy entry and dashboards keep pointing at it.
+The name still says "daily" because it is the name this switch has always used for its daily
+rows; keeping it means a statistic from the earlier build is the same statistic, and your
+Energy entry and dashboards keep pointing at it.
 
 * **Water** is in **US gallons** when your Konnect account uses Standard units, otherwise
   litres, and it **keeps the unit it was first written in**. If you change the account's unit
   in the Konnect app later, the statistic stays in its old unit, so its history and its new
   days are never mixed: Home Assistant cannot convert an integration's statistic. To switch
-  it to the new unit, reload the integration (the unit is read at setup), then delete both
-  statistics in **Settings → Tools → Statistics**. The switch then imports the whole history
+  it to the new unit, reload the integration (the unit is read at setup), then delete the
+  statistic in **Settings → Tools → Statistics**. The switch then imports the whole history
   again in the new unit.
-* **Shower time** is in minutes. The Energy dashboard does not show time; use a **Statistics
-  graph** card with the stat type **Change**.
+* **Shower time is not written.** Kohler's history has it, but Home Assistant has no place
+  that shows it the way Energy shows water, so it is left out for now. A `<device> shower time
+  daily` statistic from an earlier build is no longer updated; delete it under **Settings →
+  Tools → Statistics** if you like.
 
 **The Energy dashboard.** Turning the switch on adds its water to **Energy → Water →
 Individual water devices**, unless it is already there. A device with no water in Kohler's
 history yet is listed with no data, and the Energy settings may flag it, until its first
 day with water is read. Turning the switch off stops its
-reads and leaves its statistics and its Energy entry as they are, so the history stays.
+reads and leaves its statistic and its Energy entry as they are, so the history stays.
 Turned on again, it fills every closed day it missed while off.
 
 **If you deleted rows in the middle.** The switch plans from the newest row, so it does not
@@ -1015,8 +1018,7 @@ anyone from UTC−11 to UTC+11 (5 am in US Pacific summer time). A shower is fil
 day it ends.
 
 **Which device.** On a system with both, the controller's figures are the ones the Konnect
-app's controller screen shows; the litres are identical on both. The valve's shower time can
-be too long for showers started at the valve, so the controller's time is the better one.
+app's controller screen shows; the litres are identical on both.
 
 > Adding to the Energy dashboard uses a part of Home Assistant that is not meant for
 > integrations, and a Home Assistant release could change it. If it fails, a warning in the
