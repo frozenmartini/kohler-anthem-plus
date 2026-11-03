@@ -13,7 +13,17 @@ nothing more until a check succeeds (the owner's call at P1, 2026-10-22): a GitH
 answer is not a fault of this integration, so it never reaches Home Assistant's coordinator as an
 ``UpdateFailed``, which that coordinator would log at ERROR. Until the first answer the checks
 come every ``RELEASES_RETRY_INTERVAL``, so a failed check at start-up does not leave the cards
-blank for six hours. The request carries no credentials, ever.
+blank for six hours.
+
+**Credentials.** The firmware repository is private. An install from a release asks with no
+credentials, GitHub answers 404, and that reads as "no published release": the card shows the
+board's version and never offers an update. Only where the author's ``_dev/`` package is
+installed (``coordinator.DEV_OVERLAY``) does it supply a GitHub token (``async_github_token``);
+then the request carries it, and the assets are read from their API addresses
+(``asset["url"]``), the only ones a token opens for a private repository. ``update.py`` sends
+the same token with ``Accept: application/octet-stream`` for the two downloads; GitHub
+redirects those to another host, and aiohttp drops the ``Authorization`` header on a redirect
+to another host, so the token reaches GitHub only.
 """
 
 from __future__ import annotations
@@ -41,6 +51,7 @@ __all__ = [
     "Release",
     "ZigbeeAnthemaReleases",
     "async_get_releases",
+    "async_github_token",
     "ZIGBEE_ANTHEMA_RELEASES_URL",
     "ZIGBEE_ANTHEMA_REPO",
 ]
@@ -53,8 +64,8 @@ class Release:
     version: str  # "0.7.0" (the tag without a leading "v")
     url: str  # html_url
     notes: str  # the body, as written (Markdown)
-    image_url: str  # browser_download_url of zigbee-anthema-<version>.bin
-    sums_url: str  # browser_download_url of SHA256SUMS
+    image_url: str  # zigbee-anthema-<version>.bin: browser_download_url, or the API url with a token
+    sums_url: str  # SHA256SUMS, the same way
     published_at: str  # ISO 8601, for diagnostics
 
 
@@ -71,6 +82,9 @@ class ZigbeeAnthemaReleases(DataUpdateCoordinator[Release | None]):
             update_interval=RELEASES_INTERVAL,
         )
         self.etag: str | None = None
+        # Whether the answer the ETag belongs to was asked with a token: its asset addresses
+        # are the API ones then, ``browser_download_url`` otherwise (``_parse``).
+        self._etag_with_token = False
         self.last_error: str | None = None
 
     async def _async_update_data(self) -> Release | None:
@@ -103,7 +117,12 @@ class ZigbeeAnthemaReleases(DataUpdateCoordinator[Release | None]):
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        if self.etag:
+        token = await async_github_token(self.hass)
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        # A token added or removed since the held answer: ask afresh, so a 304 never keeps
+        # asset addresses read the other way, which the downloads would then ask wrongly.
+        if self.etag and self._etag_with_token == bool(token):
             headers["If-None-Match"] = self.etag  # ETAG
         # The module global, read here, so a test can point it at a local server.
         url = ZIGBEE_ANTHEMA_RELEASES_URL
@@ -132,9 +151,10 @@ class ZigbeeAnthemaReleases(DataUpdateCoordinator[Release | None]):
             raise UpdateFailed(
                 f"GitHub did not answer ({type(err).__name__})"
             ) from None
-        release = _parse(body)
+        release = _parse(body, api_urls=bool(token))
         # Only an answer that parsed earns its ETag: a 304 later must mean "this one".
         self.etag = etag
+        self._etag_with_token = bool(token)
         return release
 
     def diagnostics(self) -> dict[str, Any]:
@@ -150,8 +170,11 @@ class ZigbeeAnthemaReleases(DataUpdateCoordinator[Release | None]):
         }
 
 
-def _parse(body: Any) -> Release:
-    """A 200 answer as a ``Release``, or ``UpdateFailed`` naming what is missing."""
+def _parse(body: Any, *, api_urls: bool = False) -> Release:
+    """A 200 answer as a ``Release``, or ``UpdateFailed`` naming what is missing.
+
+    ``api_urls``: the request carried a token, so each asset is read from its API address
+    (``url``), which a token opens; ``browser_download_url`` stays the fallback."""
     if not isinstance(body, dict) or not isinstance(body.get("tag_name"), str):
         raise UpdateFailed("the release answer could not be read")
     tag = body["tag_name"]
@@ -161,7 +184,9 @@ def _parse(body: Any) -> Release:
     if isinstance(assets, list):
         for asset in assets:
             if isinstance(asset, dict) and isinstance(asset.get("name"), str):
-                url = asset.get("browser_download_url")
+                url = asset.get("url") if api_urls else None
+                if not isinstance(url, str):
+                    url = asset.get("browser_download_url")
                 if isinstance(url, str):
                     urls[asset["name"]] = url
     image_name = f"zigbee-anthema-{version}.bin"
@@ -176,6 +201,31 @@ def _parse(body: Any) -> Release:
         sums_url=urls["SHA256SUMS"],
         published_at=str(body.get("published_at") or ""),
     )
+
+
+async def async_github_token(hass: HomeAssistant) -> str | None:
+    """The GitHub token the author's ``_dev/`` package holds for the firmware repository, or
+    None: always None on an install from a release.
+
+    ``UpdateFailed`` when the overlay's call fails (``secrets.yaml`` there but unreadable),
+    never None: asking without the token would get the private repository's 404, read as "no
+    release", and drop a waiting update for six hours. As a failed check it keeps the last
+    answer, logs one warning and tries again soon; ``update.py`` turns it into the install's
+    error. Read on every request, not held: a token added later is used from the next check
+    on."""
+    from .. import coordinator  # here, not at import: the package may still be initialising
+
+    provider = getattr(coordinator.DEV_OVERLAY, "async_zigbee_anthema_token", None)
+    if provider is None:
+        return None
+    try:
+        token = await provider(hass)
+    except Exception as err:  # noqa: BLE001 - any overlay failure is a failed check, never a crash
+        _LOGGER.debug("Zigbee Anthema releases: the overlay's token could not be read", exc_info=True)
+        raise UpdateFailed(
+            f"the GitHub token could not be read ({type(err).__name__})"
+        ) from None
+    return token if isinstance(token, str) and token else None
 
 
 def async_get_releases(hass: HomeAssistant) -> ZigbeeAnthemaReleases:

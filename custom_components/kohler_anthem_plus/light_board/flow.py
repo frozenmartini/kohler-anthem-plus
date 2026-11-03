@@ -8,8 +8,8 @@ power-up or after a press of its button. The token the claim returns is stored i
 entry, the only place it lives.
 
 * **No manual add.** A board's device is created only by discovery. The account's **Add
-  Zigbee Anthema board** button (``add_board.py``) shows how to get, install and pair a
-  board, and adds nothing.
+  Zigbee Anthema board** button (the author's ``_dev/`` package only) shows how to get,
+  install and pair a board, and adds nothing.
 * **A board that moved** gets its new address from its next announcement, whatever else
   is true, so that check comes before every other one after the unique id is set. The
   flow writes the row itself and restarts that board; the unique-id helper's address-update

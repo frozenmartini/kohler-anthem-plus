@@ -121,6 +121,10 @@ except ImportError:  # every install but the author's
 # For `__init__.py`: the old-capture-folder repair must never be offered on the one install
 # where that folder is still being written.
 DEV_CAPTURE_INSTALLED = _dev is not None
+# The same package, or None, for the two other places that ask for it at call time: the
+# "Add Zigbee Anthema board" button (`config_flow.py`, offered only where `_dev` is) and the
+# token for the private firmware repository (`light_board/releases.py`).
+DEV_OVERLAY = _dev
 from .const import (
     BLANK_RECORD_MAX_STREAM_GAP_SECONDS,
     BLANK_RECORD_MAX_VALVE_GAP_SECONDS,

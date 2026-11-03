@@ -40,16 +40,17 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from ..const import INSTALL_WAIT_SECONDS
 from .coordinator import BoardCoordinator
 from .entity import BoardEntity
-from .releases import Release, ZigbeeAnthemaReleases, async_get_releases
+from .releases import Release, ZigbeeAnthemaReleases, async_get_releases, async_github_token
 
 _LOGGER = logging.getLogger(__name__)
 
 # The two downloads (step 4.4's DECISIONS §2.3). GitHub's asset links redirect; aiohttp
-# follows them.
+# follows them, and drops the ``Authorization`` header when the redirect leaves the host.
 _SUMS_SECONDS = 30
 _IMAGE_SECONDS = 120
 
@@ -249,8 +250,18 @@ class BoardFirmwareUpdate(BoardEntity, UpdateEntity):
         fail = f"Zigbee board {self.coordinator.board_name} could not download {what}"
         session = async_get_clientsession(self.hass)
         timeout = aiohttp.ClientTimeout(total=seconds)
+        # The firmware repository is private: only the author's overlay has a token, and the
+        # API asset address it opens answers the file itself only for this Accept
+        # (``releases.py``). With no token the request is as it always was.
+        headers: dict[str, str] = {}
         try:
-            async with session.get(url, timeout=timeout) as resp:
+            token = await async_github_token(self.hass)
+        except UpdateFailed as err:
+            raise HomeAssistantError(f"{fail} ({err})") from None
+        if token:
+            headers = {"Authorization": f"Bearer {token}", "Accept": "application/octet-stream"}
+        try:
+            async with session.get(url, headers=headers, timeout=timeout) as resp:
                 if resp.status != 200:
                     raise HomeAssistantError(f"{fail} ({resp.status})")
                 return await resp.read()

@@ -672,6 +672,11 @@ move files you want to keep first.
 
 ### Zigbee boards: Adding and removing a board
 
+> **Not publicly available.** Zigbee Anthema boards are not available to install from a release:
+> the **Add Zigbee Anthema board** button below does not appear, and the firmware's install page
+> and repository are private. *Getting a board* describes them for reference. From *Adding a
+> board* on, everything applies to a board that is already set up.
+
 **Getting a board.** If your Kohler account has a Kohler Anthem+ controller, its entry on
 **Settings → Devices & Services** shows an **Add Zigbee Anthema board** button, next to **Add hub**,
 and the same choice is in the entry's ⋮ menu. It appears after the first Home Assistant restart
@@ -878,6 +883,10 @@ its release notes. Home Assistant checks for a new release every 6 hours, withou
 token. If GitHub cannot be reached it keeps the last answer and logs one warning; until it has had
 a first answer it tries again every 15 minutes.
 
+> **Not publicly available.** The Zigbee Anthema firmware repository is private, so on an
+> install from a release GitHub reports no published release: the card shows the version the
+> board runs and never offers an update.
+
 **Install** downloads the release's image and its `SHA256SUMS`, checks the image against them, and
 only then sends it to the board, which checks it again before it switches over. The card shows the
 board's progress while the image arrives, then says *installing* while the board restarts, and
@@ -1074,7 +1083,8 @@ mode: every board's **Lights to control** on one page (see *Zigbee boards: Light
 Zigbee boards are not typed in here: Home Assistant finds each one by itself as a discovered device,
 and it is removed with **Delete** on its device page. If your account has a Kohler Anthem+ controller,
 **Add Zigbee Anthema board** on this entry shows how to get a board ready to be found (see *Zigbee
-boards: Adding and removing a board*).
+boards: Adding and removing a board*). That button is not publicly available, and does not appear
+on an install from a release.
 
 ### Diagnostics
 
