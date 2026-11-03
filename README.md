@@ -31,33 +31,30 @@ See NOTICE.md for permitted uses.
 
 <table cellpadding="6">
 <tr>
-<th width="49%"><h3>Anthem</h3><sub>THE VALVE CARD</sub></th>
-<th width="2%" align="center"><img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/docs/images/vline-grey-70.svg" width="1" height="70" alt=""></th>
-<th width="49%"><h3>Anthem Plus</h3><sub>THE CONTROLLER CARD</sub></th>
+<th width="50%"><h3>Anthem</h3><sub>THE VALVE CARD</sub></th>
+<th width="50%"><h3>Anthem Plus</h3><sub>THE CONTROLLER CARD</sub></th>
 </tr>
 
 <tr>
-<td align="center" width="49%"><sub>IN THE KONNECT APP</sub><br><br>
+<td align="center" width="50%"><sub>IN THE KONNECT APP</sub><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/screenshots/konnect-anthem.png" width="300" alt="The Konnect app's Anthem screen">
 </td>
-<td width="2%" align="center"><img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/docs/images/vline-grey-465.svg" width="1" height="465" alt=""></td>
-<td align="center" width="49%"><sub>IN THE KONNECT APP</sub><br><br>
+<td align="center" width="50%"><sub>IN THE KONNECT APP</sub><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/screenshots/konnect-anthem-plus.png" width="300" alt="The Konnect app's Anthem Plus screen">
 </td>
 </tr>
 
 <tr>
-<td align="center" width="49%"><sub>IN HOME ASSISTANT</sub><br><br>
+<td align="center" width="50%"><sub>IN HOME ASSISTANT</sub><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/screenshots/ha-anthem-valve-dark.png" width="300" alt="The Anthem valve card in Home Assistant">
 </td>
-<td width="2%" align="center"><img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/docs/images/vline-grey-428.svg" width="1" height="428" alt=""></td>
-<td align="center" width="49%"><sub>IN HOME ASSISTANT</sub><br><br>
+<td align="center" width="50%"><sub>IN HOME ASSISTANT</sub><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/screenshots/ha-anthem-plus-dark.png" width="300" alt="The Anthem Plus card in Home Assistant">
 </td>
 </tr>
 
 <tr>
-<td valign="top" width="49%">
+<td valign="top" width="50%">
 <b>HIGHLIGHTS</b><br><br>
 <b>Per-outlet control</b> — every outlet is its own switch, in both zones.
 <br><br>
@@ -70,8 +67,7 @@ immediately. No scene to apply, no confirm step.
 <b>Every valve on the account</b> — one device per Anthem valve and per controller, each with
 its own entities and settings.
 </td>
-<td width="2%" align="center"><img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/docs/images/vline-grey-340.svg" width="1" height="340" alt=""></td>
-<td valign="top" width="49%">
+<td valign="top" width="50%">
 <b>HIGHLIGHTS</b><br><br>
 <b>Per-outlet and temperature sensors</b> — what the controller sees, outlet by outlet.
 <br><br>
@@ -86,15 +82,14 @@ K-30319 amplifier; it is not built into the controller.
 </tr>
 
 <tr>
-<td align="center" width="49%"><b>HARDWARE</b><br><br>
+<td align="center" width="50%"><b>HARDWARE</b><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/project/hw-valve.svg" width="84" alt="Digital valve"><br>
 <sub><b>Digital Valve</b></sub><br>
 +<br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/project/hw-interface.svg" width="135" alt="Anthem interface"><br>
 <sub><b>Anthem Interface</b><br>K-28214</sub>
 </td>
-<td width="2%" align="center"><img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/docs/images/vline-grey-324.svg" width="1" height="324" alt=""></td>
-<td align="center" width="49%"><b>HARDWARE</b><br><br>
+<td align="center" width="50%"><b>HARDWARE</b><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/project/hw-valve.svg" width="84" alt="Digital valve"><br>
 <sub><b>Digital Valve</b></sub><br>
 +<br>
@@ -106,7 +101,7 @@ K-30319 amplifier; it is not built into the controller.
 </td>
 </tr>
 <tr>
-<td colspan="3">
+<td colspan="2">
 
 <hr>
 
@@ -131,7 +126,7 @@ Assistant shows <b>both cards</b>, valve and controller, as two devices working 
 </tr>
 
 <tr>
-<td colspan="3">
+<td colspan="2">
 
 <h3 id="real-time-state">MQTT real-time state</h3>
 
@@ -165,17 +160,20 @@ Your shower will no longer pause and wait for you to resume.</p>
 
 <p><a href="https://github.com/frozenmartini/kohler-anthem-plus/blob/main/docs/user_guide.md#kohler_anthem_pluscustom_shower">Every field of the action, with examples →</a></p>
 
-<table cellpadding="6" align="center">
+</td>
+</tr>
+
 <tr>
-<td align="center" width="49%" valign="top"><sub>ADD THE ACTION</sub><br><br>
+<td align="center" width="50%" valign="top"><sub>ADD THE ACTION</sub><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/screenshots/ha-custom-shower-picker-dark.png" width="300" alt="The Custom shower action in Home Assistant's Add action picker">
 </td>
-<td width="2%" align="center"><img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/docs/images/vline-grey-465.svg" width="1" height="465" alt=""></td>
-<td align="center" width="49%" valign="top"><sub>CHOOSE OUTLETS AND TEMPERATURE</sub><br><br>
+<td align="center" width="50%" valign="top"><sub>CHOOSE OUTLETS AND TEMPERATURE</sub><br><br>
 <img src="https://raw.githubusercontent.com/frozenmartini/kohler-anthem-plus/main/protected-assets/screenshots/ha-custom-shower-form-dark.png" width="300" alt="The Custom shower form, with a temperature slider and one toggle per outlet">
 </td>
 </tr>
-</table>
+
+<tr>
+<td colspan="2">
 
 <p><b>*Anthem only</b></p>
 
