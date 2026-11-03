@@ -7,6 +7,9 @@ Two unrelated groups live here:
 * **Controller outlets** — created *only* on accounts with no Anthem Valve. Where a valve
   exists it owns the outlets, as switches.
 
+The controller's accessory readings (music, steam, the three hub light groups) are also here,
+read-only.
+
 The controller's view of a session driven through the valve's own API is unreliable —
 measured across 95 such episodes: 51 reported immediately, 12 late, 32 never, and
 preset-driven openings never (0 of 15). Outlet entities sourced from it on such an account
@@ -17,6 +20,7 @@ See ``anthem_plus.models.resolve_outlet_source``.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from typing import Any
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -28,7 +32,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .anthem_plus import HubLightGroup
 from .anthem_plus.models import OutletStateSource, resolve_outlet_source
+from .blip_hold import OnBlipHold
 from .const import (
     DOMAIN,
     EXPOSE_CONTROLLER_WATER_STATE,
@@ -37,6 +43,8 @@ from .const import (
 )
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
+from .light_board import binary_sensor as board_binary_sensor
+from .light_board import entry as board_entry
 
 
 def second_body_entities(
@@ -52,6 +60,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up valve diagnostics, and controller outlets where they are the only source."""
+    # A Zigbee board lives in the shared boards entry: none of the account's entities below.
+    if board_entry.is_board_entry(entry):
+        await board_binary_sensor.async_setup_entry(hass, entry, async_add_entities)
+        return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[BinarySensorEntity] = []
     # Valves whose second-body sensors are already added, so the signal never adds twice.
@@ -136,16 +148,23 @@ async def async_setup_entry(
         # the controller's own hardware regardless of what drives the valve.
         #
         # Gated on `hub-configuration.parts`, which is the ONLY source of what hardware
-        # exists. Message arrival cannot be used: the controller emits STEAM_STS and
-        # LIGHT_STS on this system despite `parts` reporting both NotConnected — 10 and 12
-        # messages respectively — so subscribing would create entities for hardware nobody
-        # owns, permanently reading OFF.
+        # exists. Message arrival cannot be used: the controller emitted STEAM_STS on this
+        # system (10 messages) while `parts` reported it NotConnected, so subscribing would
+        # create entities for hardware nobody owns, permanently reading OFF. The light groups
+        # use the same gate.
         if attached(capabilities.music):
             entities.append(ControllerMusicSensor(coordinator, controller))
-        if attached(capabilities.light):
-            entities.append(ControllerLightSensor(coordinator, controller))
         if attached(capabilities.steam):
             entities.append(ControllerSteamSensor(coordinator, controller))
+        if attached(capabilities.light):
+            # The hub has exactly three groups, and the REST seed carries all three on
+            # every read seen. Created always, whether or not a group has been heard yet:
+            # one that has not is `unavailable`, which is honest and keeps entities from
+            # appearing mid-session.
+            entities += [
+                ControllerLightGroupSensor(coordinator, controller, letter)
+                for letter in ("a", "b", "c")
+            ]
 
         if controller_water:
             # This controller's layout, not the entry's: a second bathroom need not have
@@ -500,7 +519,7 @@ class ControllerAccessorySensor(KohlerControllerEntity, BinarySensorEntity):
     drives the shower, so they are unaffected by the valve-versus-controller split that
     governs the outlet entities.
 
-    All three are on/off only. The controller reports no detail on these channels, and the
+    Both are on/off only. The controller reports no detail on these channels, and the
     REST equivalents are cached: ``amplifierSettings.monoVolume`` was observed not following
     a live volume change made on the touchscreen, so a volume entity built on it would lie.
     """
@@ -535,23 +554,6 @@ class ControllerMusicSensor(ControllerAccessorySensor):
         super().__init__(coordinator, controller, "music")
 
 
-class ControllerLightSensor(ControllerAccessorySensor):
-    """Whether the controller's lighting is on. From ``LIGHT_STS``.
-
-    **Never exercised** — no lighting is attached to the tested system, and the captured
-    ``LIGHT_STS`` messages arrive with an empty ``attributes`` array, so even the parse is
-    unverified against a system that has the hardware.
-    """
-
-    _attr_name = "Light"
-    _attr_icon = "mdi:lightbulb"
-
-    def __init__(
-        self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller
-    ) -> None:
-        super().__init__(coordinator, controller, "light")
-
-
 class ControllerSteamSensor(ControllerAccessorySensor):
     """Whether the steam generator is running. From ``STEAM_STS``.
 
@@ -567,6 +569,118 @@ class ControllerSteamSensor(ControllerAccessorySensor):
         self, coordinator: KohlerAnthemPlusCoordinator, controller: Controller
     ) -> None:
         super().__init__(coordinator, controller, "steam")
+
+
+# The hub's hue and saturation run 0-254.
+HUB_COLOR_MAX = 254
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+class ControllerLightGroupSensor(KohlerControllerEntity, BinarySensorEntity):
+    """One hub light group, as the hub last reported it. Read-only.
+
+    The hub groups its bulbs: the touchscreen sets a *group*, and ``LIGHT_STS`` speaks for the
+    group, never for a single bulb. The controller reports up to three (``groupA``..``groupC``)
+    and one sensor is created for each on every controller that has lighting attached.
+
+    **A sensor, not a light** (owner, 2026-10-13). Kohler's cloud has no light command, so an
+    entity with a toggle would promise something that cannot happen, and the Anthem Plus card
+    is for reading. Switchable lights belong to a separate Zigbee Anthema device, later.
+    Step 0 of the lighting work (0.5.0) built these as ``light`` entities; their unique ids are
+    reused here, in this domain, and ``__init__._REMOVED_DOMAINS`` clears the old rows.
+
+    No ``device_class``: Home Assistant's ``light`` class reads "Detected" / "Clear", and the
+    card should say On / Off. Brightness, colour and the group's last error are attributes, so
+    the detail view shows them without nine extra entities. Every attribute is always present,
+    ``None`` when unknown, and keeps the hub's last value while the group is off.
+
+    The hub's view has limits that are documented in ``docs/user_guide.md`` § Light groups.
+    """
+
+    def __init__(
+        self,
+        coordinator: KohlerAnthemPlusCoordinator,
+        controller: Controller,
+        letter: str,
+    ) -> None:
+        super().__init__(coordinator, controller)
+        self._group_name = f"group{letter.upper()}"
+        self._attr_name = f"Light group {letter.upper()}"
+        self._attr_unique_id = f"{self._device_id}_light_group_{letter}"
+        # Keeps the hub's OFF-ON-OFF on "stop all" from showing its ON; see `blip_hold`.
+        self._blip = OnBlipHold(self.async_write_ha_state)
+
+    @property
+    def _group(self) -> HubLightGroup | None:
+        """The group's state, or None until the hub has said anything about it."""
+        state = self._state
+        if state is None:
+            return None
+        group = state.lights.get(self._group_name)
+        return group if group is not None and group.seen else None
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._group is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        group = self._group
+        return None if group is None else self._blip.show(group.is_on)
+
+    @property
+    def icon(self) -> str:
+        return "mdi:lightbulb-group" if self.is_on else "mdi:lightbulb-group-off"
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        group = self._group
+        self._blip.feed(self.hass, None if group is None else group.is_on)
+        super()._handle_coordinator_update()
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._blip.cancel()
+        await super().async_will_remove_from_hass()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        group = self._group
+        settings = self._controller.capabilities.light_settings.get(self._group_name, {})
+        multicolor = str(settings.get("multiColor", "")).strip().lower()
+
+        kelvin = None
+        hs_color = None
+        if group is not None:
+            mireds = group.color_temp_mireds
+            # No range clamp: with no light entity there is no Home Assistant range to
+            # respect, and the hub's 145-380 mireds is 2632-6897 K, shown as sent.
+            if mireds is not None and mireds > 0:
+                kelvin = round(1_000_000 / mireds)
+            # Hue and saturation only count as a colour together. The clamp is for the
+            # out-of-range values the hub sends now and then. Clamp before scaling so
+            # even a huge parsed integer cannot overflow the float conversion.
+            if group.hue is not None and group.saturation is not None:
+                hs_color = [
+                    round(_clamp(group.hue, 0, HUB_COLOR_MAX) * 360 / HUB_COLOR_MAX, 1),
+                    round(_clamp(group.saturation, 0, HUB_COLOR_MAX) * 100 / HUB_COLOR_MAX, 1),
+                ]
+        return {
+            "hub_group": self._group_name,
+            # As the hub sent it, unclamped (the captures contain "110").
+            "brightness_percent": None if group is None else group.brightness_pct,
+            "color_name": None if group is None else group.color_name,
+            "color_temp_kelvin": kelvin,
+            "hs_color": hs_color,
+            # `error_code` "1136" with `error_state` "1" is the hub's sticky "a listed
+            # light did not answer"; "0" / "0" is healthy. The hub repeats it on every group.
+            "error_code": None if group is None else group.error_code,
+            "error_state": None if group is None else group.error_state,
+            "multicolor": {"true": True, "false": False}.get(multicolor),
+            "connectivity": settings.get("connectivity"),
+        }
 
 
 class ControllerOutletSensor(KohlerControllerEntity, BinarySensorEntity):

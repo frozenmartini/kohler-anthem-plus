@@ -21,8 +21,11 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.typing import ConfigType
 
 from .coordinator import (
     DEV_CAPTURE_INSTALLED,
@@ -31,11 +34,16 @@ from .coordinator import (
     zone_clock_store,
 )
 from .const import DOMAIN, ISSUE_NOT_SET_UP, ISSUE_OLD_CAPTURE_FOLDER, OLD_CAPTURE_DIR
+from .light_board import entry as board_entry
+from .light_board import merge as board_merge
 from .repairs import ASIDE_SUFFIX, inspect_old_capture_folder
 from .services import async_register_services, async_unregister_services
 from .water_usage import water_usage_store
 
 _LOGGER = logging.getLogger(__name__)
+
+# Set up from config entries only; the YAML key does nothing.
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -71,7 +79,21 @@ _REMOVED_UNIQUE_ID_SUFFIXES = (
     # with nothing to roll, the button went too. One per config entry, on the first valve
     # (or the first controller of a controller-only account).
     "_new_mqtt_capture",
+    # Step 0 of the lighting work (0.5.0): the controller's single "Light" binary sensor,
+    # which read only the first light group and was never tested against real lighting, is
+    # replaced by the three `Light group` entities (`_light_group_a`..`_c`). One per
+    # controller. No other unique id in the component ends in `_light`, and it cannot match
+    # `_light_group_*`, which end in a letter.
+    "_light",
 )
+
+# Entity domains whose registry rows of this entry are all removed. 0.5.0 created three
+# `Light group` *lights*; 0.5.1 shows the same groups as read-only binary sensors and reuses
+# their unique ids (`_light_group_a`..`_c`) in the `binary_sensor` domain, so a suffix cannot
+# tell the old rows from the new ones, but the domain can. The future Zigbee Anthema
+# device must take "light" off this list when it adds lights, or they would be purged at
+# every setup.
+_REMOVED_DOMAINS = ("light",)
 
 
 @callback
@@ -108,6 +130,9 @@ def _async_purge_removed_diagnostics(hass: HomeAssistant, entry: ConfigEntry) ->
         if row.unique_id.endswith(_REMOVED_UNIQUE_ID_SUFFIXES):
             registry.async_remove(row.entity_id)
             _LOGGER.info("Removed retired diagnostic entity %s", row.entity_id)
+        elif row.domain in _REMOVED_DOMAINS:
+            registry.async_remove(row.entity_id)
+            _LOGGER.info("Removed retired %s entity %s", row.domain, row.entity_id)
 
 
 async def _async_offer_old_capture_cleanup(hass: HomeAssistant) -> None:
@@ -149,8 +174,26 @@ async def _async_offer_old_capture_cleanup(hass: HomeAssistant) -> None:
     )
 
 
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Merge the per-board entries of v0.13.0 and earlier into "Zigbee Anthema boards".
+
+    Core awaits this before any entry of the domain sets up, so no board entry is loading
+    while it moves (``light_board/merge.py``). It never fails the integration: a merge that
+    did not complete leaves the old board entries as they were, the accounts load as
+    always, and the next start tries again. The never-fail guarantee is the merge's own:
+    ``async_merge_board_entries`` catches every ``Exception`` and logs it, so nothing here
+    wraps it again."""
+    await board_merge.async_merge_board_entries(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Kohler Anthem Plus from a config entry."""
+    # A Zigbee board lives in the shared boards entry and shares nothing below: no
+    # coordinator, no services, no update listener, no place in hass.data[DOMAIN], which
+    # means "the accounts".
+    if board_entry.is_board_entry(entry):
+        return await board_entry.async_setup_entry(hass, entry)
     _async_purge_removed_diagnostics(hass, entry)
     await _async_offer_old_capture_cleanup(hass)
     coordinator = KohlerAnthemPlusCoordinator(hass, entry)
@@ -235,6 +278,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
+    if board_entry.is_board_entry(entry):
+        return await board_entry.async_unload_entry(hass, entry)
     unload_ok = True
     if PLATFORMS:
         unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -262,10 +307,25 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete what the entry kept in `.storage`: Endless Shower's saved zone clocks."""
+    """Delete what the entry kept in `.storage`: Endless Shower's saved zone clocks. A light
+    board's entry kept nothing there; deleting it releases the board's claim."""
+    if board_entry.is_board_entry(entry):
+        await board_entry.async_remove_entry(hass, entry)
+        return
     await zone_clock_store(hass, entry.entry_id).async_remove()
     # And the water usage switches' last-read totals. Their statistics stay: that is history.
     await water_usage_store(hass, entry.entry_id).async_remove()
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, config_entry: ConfigEntry, device_entry: dr.DeviceEntry
+) -> bool:
+    """Delete on a device row: only a Zigbee board's. Core offers Delete on every device of
+    the domain once this hook exists, an account's valve or controller too; those answer no,
+    and Core then says the integration refused."""
+    if not board_entry.is_board_entry(config_entry):
+        return False
+    return await board_entry.async_remove_board_device(hass, config_entry, device_entry)
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

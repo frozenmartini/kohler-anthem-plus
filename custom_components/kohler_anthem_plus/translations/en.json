@@ -22,17 +22,72 @@
         "data": {
           "password": "Password"
         }
+      },
+      "board_confirm": {
+        "title": "Set up {name}",
+        "description": "Home Assistant found the Zigbee Anthema board named {name} (id {id}) at {host}.\n\nSubmit to take it over. The board accepts this for 10 minutes after it is powered up, or after a short press of its button. If Home Assistant says the window is closed, press the board's button once, then Submit again."
+      },
+      "board_reauth": {
+        "title": "Reconnect {name}",
+        "description": "The board {name} at {host} no longer accepts this Home Assistant.\n\nHold the board's button for 10 seconds, until its light flashes rapidly (red on newer boards), then Submit. This clears only the board's claim; its Wi-Fi, Zigbee pairing and settings stay as they are."
       }
     },
     "error": {
       "invalid_auth": "Kohler rejected that email or password.",
       "cannot_connect": "Could not reach Kohler. Check your internet connection and try again.",
       "signin_blocked": "Kohler needs an extra step to sign in (for example two-factor authentication), which this integration cannot complete.",
-      "no_devices": "That account has no Anthem or Anthem Plus devices. Note that an Anthem Plus touchscreen (K-28214-ASC) only adds the controller \u2014 adding the valve itself requires a first-generation Anthem touchscreen (K-28214)."
+      "no_devices": "That account has no Anthem or Anthem Plus devices. Note that an Anthem Plus touchscreen (K-28214-ASC) only adds the controller \u2014 adding the valve itself requires a first-generation Anthem touchscreen (K-28214).",
+      "claim_window_closed": "The board is not accepting a new owner right now. Press its button once, then Submit again within 10 minutes.",
+      "board_cannot_connect": "Could not reach the Zigbee board. Check that it is powered and on your Wi-Fi, then Submit again."
     },
     "abort": {
       "already_configured": "This Kohler account is already set up.",
-      "reauth_successful": "Reconnected successfully."
+      "reauth_successful": "Reconnected successfully.",
+      "board_already_configured": "This board is already set up.",
+      "board_already_claimed": "This board belongs to another Home Assistant, or to this one before it was rebuilt. Hold the board's button for 10 seconds until its light flashes rapidly (red on newer boards), then add it again.",
+      "board_core_too_old": "Zigbee boards need Home Assistant 2024.11 or later.",
+      "not_a_board": "This device did not identify itself as a Zigbee Anthema board.",
+      "unsupported_api": "This board runs firmware that speaks a different version of the board protocol. Update the board's firmware or this integration.",
+      "ipv6_not_supported": "The board was found only by an IPv6 address, which is not supported. Make sure the board has an IPv4 address on your network.",
+      "board_added": "{name} was added to Zigbee Anthema boards.",
+      "board_removed": "This board is no longer set up."
+    },
+    "flow_title": "{name}"
+  },
+  "config_subentries": {
+    "zigbee_anthema_board": {
+      "entry_type": "Zigbee Anthema board",
+      "initiate_flow": {
+        "user": "Add Zigbee Anthema board"
+      },
+      "step": {
+        "user": {
+          "title": "Add a Zigbee Anthema board",
+          "description": "A **Zigbee Anthema board** turns your Kohler Anthem+ touchscreen into a **3-way switch** for Home Assistant:\n\n- **Lights:** control your lights' on/off, brightness and color from the touchscreen.\n- **Shortcut:** run an automation, or switch any other device on and off.\n\n![M5Stack NanoC6]({photo_url})\n\nIt runs on an **M5Stack NanoC6**, about US$6. [Buy one from M5Stack]({buy_url})\n\n**You need** a USB-C data cable, a computer with Chrome or Firefox v.151+, and your 2.4 GHz Wi-Fi.{browser}",
+          "submit": "Start"
+        },
+        "install": {
+          "title": "Install the firmware",
+          "description": "[Open the install page]({install_url}). It opens in a new tab.\n\n1. Plug the board into the computer.\n2. Press **Install** and pick the board's port.\n3. When it asks, enter your Wi-Fi name and password.\n\nWhen the page says the board is on Wi-Fi, come back here and press **Next**.",
+          "submit": "Next"
+        },
+        "pair": {
+          "title": "Pair it with Kohler Anthem+",
+          "description": "In Kohler Anthem+'s web page, choose to add a light and scan this code. Any QR code starts the scan.\n\n![Pairing QR code]({qr_url})\n\n1. Pair **one board at a time**.\n2. Unplug the board and plug it back in. It joins after a few tries.\n3. Save it into a **group of its own**.\n\n**Never save a light that is already listed.** That removes every light and resets your presets and icons.",
+          "submit": "Next"
+        }
+      },
+      "abort": {
+        "next_steps": "**Almost done.** Home Assistant finds the board on your network by itself. Look under **Discovered** on this page, press **Add**, then **Submit**.\n\nDo it within 10 minutes of plugging the board in. Later than that, press the board's button once to give it another 10 minutes."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Lights to control",
+        "description": "For each board, the lights the touchscreen turns on, and the lights the touchscreen follows. A board uses its list only in Light mode. Saving restarts only the boards whose list changed.{unknown_lights}"
+      }
     }
   },
   "issues": {
@@ -54,6 +109,37 @@
           "failed": "Deleting `{path}` did not go through. The folder is back at that path, possibly with fewer of the capture files than before. Home Assistant's log says why. Remove it by hand if you no longer need it.",
           "stranded": "Something is in the way at `{aside}`: either a folder left by an earlier, interrupted delete that holds files this integration did not write, or this delete stopped part-way and the folder could not be put back. Look at `{path}` and `{aside}` and remove by hand what you no longer need. Home Assistant's log says why."
         }
+      }
+    },
+    "hub_not_following": {
+      "title": "Light group {group} isn't following {board}",
+      "description": "Group {group} on Kohler Anthem+ missed this board's last two changes. Another light is probably in group {group}; a board must be alone in its group. Remove it on the Anthem+ controller's own web page, with every listed light powered before you save. This card clears by itself."
+    }
+  },
+  "entity": {
+    "select": {
+      "role": {
+        "state": {
+          "none": "None",
+          "light": "Light",
+          "switch": "Switch",
+          "button": "Button"
+        }
+      }
+    },
+    "switch": {
+      "shortcut": {
+        "name": "Switch"
+      }
+    },
+    "button": {
+      "button": {
+        "name": "Button"
+      }
+    },
+    "update": {
+      "firmware": {
+        "name": "Firmware"
       }
     }
   }

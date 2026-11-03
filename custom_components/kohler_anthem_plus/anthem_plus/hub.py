@@ -18,7 +18,7 @@ Two constraints shape every caller:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .client import KohlerClient
@@ -119,6 +119,37 @@ def zone_number(attribute: dict[str, Any]) -> int | None:
 
 CONNECTED = "Connected"
 
+# The only per-group keys of `lightSettings[]` worth carrying. The rest (`color`, `hue`,
+# `saturation`, `brightness`) is the group's saved preset, which `LIGHT_STS` already reports
+# live and more currently.
+_LIGHT_SETTING_KEYS = ("multiColor", "connectivity", "icon")
+
+
+def _light_settings(configuration: dict[str, Any] | None) -> dict[str, dict[str, str]]:
+    """Read ``configuration.lightSettings[]`` into ``{group name: {key: value}}``.
+
+    Tolerant by design: a missing list, a non-list, an entry that is not a dict or has no
+    name, and a key that is absent are all skipped rather than raised, because this runs
+    inside the capability read that gates every other accessory. Values are kept as sent;
+    a non-string (not seen so far) is stringified so the declared type holds.
+    """
+    entries = (configuration or {}).get("lightSettings")
+    if not isinstance(entries, list):
+        return {}
+    settings: dict[str, dict[str, str]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        settings[name] = {
+            key: value if isinstance(value, str) else str(value)
+            for key in _LIGHT_SETTING_KEYS
+            if (value := entry.get(key)) is not None
+        }
+    return settings
+
 
 @dataclass(frozen=True)
 class HubCapabilities:
@@ -140,6 +171,13 @@ class HubCapabilities:
     # a controller with no accessories is legitimately all-False, so "empty" and "unread"
     # look identical without this.
     known: bool = False
+    # Per-group facts from `configuration.lightSettings[]`, keyed by the hub's group name
+    # (`groupA`...). Values are kept as the strings the hub sent: `multiColor` is `"true"` /
+    # `"false"`, `connectivity` is `"Yes"`, `icon` is a numeric id like `"73"`. Nothing here
+    # gates an entity — `light` above does that — it only decorates one. `hash=False` because
+    # a dict cannot be hashed and this class is frozen, so an accidental `hash()` would
+    # otherwise fail at the call site rather than here.
+    light_settings: dict[str, dict[str, str]] = field(default_factory=dict, hash=False)
 
     @classmethod
     def from_configuration(cls, configuration: dict[str, Any]) -> HubCapabilities:
@@ -166,6 +204,7 @@ class HubCapabilities:
             light=connected("light", "lightBridge"),
             steam=connected("steam"),
             known=True,
+            light_settings=_light_settings(configuration),
         )
 
     def describe(self) -> str:

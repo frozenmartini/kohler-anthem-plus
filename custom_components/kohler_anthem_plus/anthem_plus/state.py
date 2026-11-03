@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any, Container
 
 from .const import (
+    LIGHT_GROUP_PREFIX,
     MSG_GCS_OUTLET_CONFIG,
     MSG_GCS_PRESET_STATUS,
     MSG_GCS_SOLO_STATUS,
@@ -865,6 +866,125 @@ class HubZone:
     flowrate: Any = None
 
 
+def _light_number(value: object) -> int | None:
+    """Parse one of the controller's numeric strings (``"100"``, ``"250"``), or None.
+
+    ``LIGHT_STS`` sends every number as a string, and sends ``""`` where the field does not
+    apply: a white has no hue or saturation, a colour has no colour temperature. Both that and
+    anything unparseable (``"abc"``, ``None``, ``nan``) mean "no value" — never an exception,
+    because one odd attribute must not stop the rest of the message being applied.
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return int(float(text))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _light_text(value: object) -> str | None:
+    """A stripped string, with ``""`` and ``None`` both meaning "no value"."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+@dataclass
+class HubLightGroup:
+    """One light group of the controller, as the hub reports it.
+
+    The hub has up to three (``groupA``..``groupC``) and each is a unit of its own: the
+    touchscreen sets a group, never a single bulb, and ``LIGHT_STS`` speaks for the group.
+    Everything is optional because the two sources do not carry the same fields — the REST
+    seed has no error fields at all — and because the hub leaves a field empty when it does
+    not apply (a white has no hue, a colour has no colour temperature).
+
+    All values are as the hub sent them, **not** clamped: the live capture contains
+    ``brightness "110"``, and whether to clamp is the entity's decision, not the model's.
+    ``hue`` and ``saturation`` are 0-254, ``color_temp_mireds`` is mireds (145-380 seen).
+    """
+
+    name: str
+    is_on: bool | None = None
+    brightness_pct: int | None = None
+    color_name: str | None = None
+    hue: int | None = None
+    saturation: int | None = None
+    color_temp_mireds: int | None = None
+    # Strings, as sent. `"0"` / `"0"` is healthy; `"1136"` / `"1"` is the sticky "a listed
+    # light did not answer" error, which the hub repeats on every group at once.
+    error_code: str | None = None
+    error_state: str | None = None
+    # True once any message or seed has carried this group. Distinguishes "the hub says
+    # this group is off" from "nothing has been heard about this group yet".
+    seen: bool = False
+    # Monotonic time (`time.monotonic()`) of the last time `is_on` moved; None until it has.
+    # Read only by a Zigbee board's hub-following watch (`light_board/following.py`); the
+    # group sensors do not read it.
+    changed_at: float | None = None
+
+
+def parse_light_attribute(
+    attribute: object, *, rest: bool
+) -> tuple[str, dict[str, Any]] | None:
+    """Read one light entry into ``(group name, {field: value})``, or None if it is not one.
+
+    Shared by the MQTT and REST paths so there is exactly one place that knows the shape. The
+    returned dict holds **only the fields the entry actually carried**, so a message without
+    a ``state`` block cannot blank a group's colour; a field that is present but empty
+    (``"hue": ""``) is returned as None, because that is the hub saying "not applicable".
+
+    ``rest`` selects the casing. MQTT sends ``colorinfo`` / ``colortemperature``; the REST
+    ``hub-state`` read sends ``colorInfo`` / ``colorTemperature``. REST entries carry no
+    ``component``, ``errorcode`` or ``errorstate``, so those never appear in the result then.
+
+    An entry whose ``status`` is neither ``ON`` nor ``OFF`` leaves ``is_on`` out entirely —
+    the same reading of silence as ``HubState._status_flag``.
+    """
+    if not isinstance(attribute, dict):
+        return None
+    name = str(attribute.get("name") or "").strip()
+    if not name.startswith(LIGHT_GROUP_PREFIX):
+        return None
+
+    fields: dict[str, Any] = {}
+    if "status" in attribute:
+        status = str(attribute.get("status") or "").strip().upper()
+        if status in {"ON", "OFF"}:
+            fields["is_on"] = status == "ON"
+
+    state = attribute.get("state")
+    if isinstance(state, dict):
+        if "brightness" in state:
+            fields["brightness_pct"] = _light_number(state.get("brightness"))
+        temp_key = "colorTemperature" if rest else "colortemperature"
+        if temp_key in state:
+            fields["color_temp_mireds"] = _light_number(state.get(temp_key))
+        info = state.get("colorInfo" if rest else "colorinfo")
+        if isinstance(info, dict):
+            if "color" in info:
+                fields["color_name"] = _light_text(info.get("color"))
+            if "hue" in info:
+                fields["hue"] = _light_number(info.get("hue"))
+            if "saturation" in info:
+                fields["saturation"] = _light_number(info.get("saturation"))
+
+    if not rest:
+        if "errorcode" in attribute:
+            fields["error_code"] = _light_text(attribute.get("errorcode"))
+        if "errorstate" in attribute:
+            fields["error_state"] = _light_text(attribute.get("errorstate"))
+    return name, fields
+
+
 @dataclass
 class HubState:
     """Live state of one Anthem Plus system controller.
@@ -880,7 +1000,10 @@ class HubState:
     zones: dict[int, HubZone] = field(default_factory=dict)
     music_on: bool | None = None
     steam_on: bool | None = None
-    light_on: bool | None = None
+    # Light groups by the hub's own name (`groupA`...), in the order first heard. The old
+    # single `light_on` flag read only the first attribute of `LIGHT_STS` and so spoke for
+    # group A alone; see the `light_on` property for what it means now.
+    lights: dict[str, HubLightGroup] = field(default_factory=dict)
     active_favorite_id: str | None = None
     # The running favourite's name, as `FAVORITE_STS` reports it. Kept beside the id because
     # the message carries both, and the name is usable before the favourites list has been
@@ -913,6 +1036,60 @@ class HubState:
     @property
     def is_running(self) -> bool:
         return any(z.status == "ON" for z in self.zones.values())
+
+    @property
+    def light_on(self) -> bool | None:
+        """Whether any light group is on; None until a group has said either way.
+
+        Derived, so it cannot disagree with ``lights``. Kept because the "any subsystem
+        active" attributes on the switch and the diagnostics dump still read it, and it
+        means what it always meant: is there light on in the system.
+        """
+        known = [g.is_on for g in self.lights.values() if g.is_on is not None]
+        return any(known) if known else None
+
+    @light_on.setter
+    def light_on(self, value: None) -> None:
+        # Exists for one caller: the REST reseed in the coordinator clears the accessory
+        # flags with `music_on = steam_on = light_on = None` before re-reading, so that
+        # fields the new read omits stay unknown instead of inheriting pre-gap values. A
+        # true/false has no meaning on a derived value and is refused rather than ignored.
+        if value is not None:
+            raise AttributeError("light_on is derived from `lights`; set a group instead")
+        self.reset_lights()
+
+    def reset_lights(self) -> None:
+        """Forget what is known about every light group, keeping the groups listed.
+
+        The keys stay so a reader holding a group name still finds it; each group goes back to
+        unseen, which is what makes an entity report unavailable rather than stale. The error
+        fields survive: the REST seed that follows never carries them, and the hub repeats a
+        bulb error only when the group's state next changes, so clearing them would hide a
+        standing error after every reseed.
+        """
+        for name, old in self.lights.items():
+            self.lights[name] = HubLightGroup(
+                name=name, error_code=old.error_code, error_state=old.error_state
+            )
+
+    def _merge_light(self, name: str, fields: dict[str, Any]) -> bool:
+        """Apply parsed fields to a group, creating it on first sight. True if anything moved.
+
+        ``changed_at`` is stamped when ``is_on`` moved, and only then: a message repeating
+        the same on/off with a new brightness or colour leaves it."""
+        group = self.lights.get(name)
+        changed = group is None or not group.seen
+        if group is None:
+            group = self.lights[name] = HubLightGroup(name=name)
+        moved = "is_on" in fields and fields["is_on"] != group.is_on  # CHANGED_AT:moved
+        group.seen = True
+        for key, value in fields.items():
+            if getattr(group, key) != value:
+                setattr(group, key, value)
+                changed = True
+        if moved:
+            group.changed_at = time.monotonic()  # CHANGED_AT:set
+        return changed
 
     def apply_envelope(self, envelope: Envelope) -> bool:
         """Apply a HUB message. True for every HUB message, False for anything else.
@@ -992,10 +1169,18 @@ class HubState:
         return changed
 
     def _apply_light(self, envelope: Envelope) -> bool:
-        value = self._status_flag(envelope)
-        changed = value is not None and value != self.light_on
-        if value is not None:
-            self.light_on = value
+        """Apply `LIGHT_STS` to every group it carries, not just the first.
+
+        One message holds one attribute per group that exists (one, two or three have all
+        been seen). Reading only the first, as this once did, made the whole controller look
+        like group A. A group absent from a message is left alone: the hub reports the
+        groups it has, and silence about one is not a statement about it.
+        """
+        changed = False
+        for attribute in envelope.attributes:
+            parsed = parse_light_attribute(attribute, rest=False)
+            if parsed is not None:
+                changed |= self._merge_light(*parsed)
         return changed
 
     def _apply_favorite(self, envelope: Envelope) -> bool:
@@ -1102,9 +1287,10 @@ class HubState:
             self.steam_on = str(steam).upper() == "ON"
         lights = state.get("light")
         if isinstance(lights, list):
-            self.light_on = any(
-                str((l or {}).get("status", "")).upper() == "ON" for l in lights
-            )
+            for entry in lights:
+                parsed = parse_light_attribute(entry, rest=True)
+                if parsed is not None:
+                    self._merge_light(*parsed)
         # Top level, beside `state` rather than inside it — and camelCase here, against the
         # all-lowercase `showerwarmup` MQTT sends for the same thing.
         warmup = _flag((payload or {}).get("showerWarmUp"))

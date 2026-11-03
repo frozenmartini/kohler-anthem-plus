@@ -28,6 +28,8 @@ from .anthem_plus import WARMUP_MODES_CURRENT
 from .const import DOMAIN, PRESET_HIDDEN_IDS, WARMUP_LABELS
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
+from .light_board import entry as board_entry
+from .light_board import select as board_select
 
 # Shown when no favourite is driving the valve. A `select` must always have its current
 # option present in the option list or Home Assistant logs an error on every update, and
@@ -135,6 +137,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the favourite selector when the account has a valve."""
+    # A Zigbee board lives in the shared boards entry: none of the account's entities below.
+    if board_entry.is_board_entry(entry):
+        await board_select.async_setup_entry(hass, entry, async_add_entities)
+        return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SelectEntity] = []
     for valve in coordinator.valves:

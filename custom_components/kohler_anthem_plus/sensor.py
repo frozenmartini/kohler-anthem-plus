@@ -48,6 +48,8 @@ from .const import (
 )
 from .coordinator import Controller, KohlerAnthemPlusCoordinator, Valve
 from .entity import KohlerControllerEntity, KohlerValveEntity
+from .light_board import entry as board_entry
+from .light_board import sensor as board_sensor
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +90,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the valve sensors, or the controller's where it is the only water source."""
+    # A Zigbee board lives in the shared boards entry: none of the account's entities below.
+    if board_entry.is_board_entry(entry):
+        await board_sensor.async_setup_entry(hass, entry, async_add_entities)
+        return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SensorEntity] = []
     # Valves whose second-body sensors are already added, so the signal never adds twice.

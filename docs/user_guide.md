@@ -193,8 +193,56 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Status` | sensor | `Water Running`, `Warming Up`, `Idle` |
 | `Zone N Temperature` | sensor | Read-only; the controller offers no live temperature control |
 | `Zone N Outlet M` | binary sensor | Read-only outlet state as the controller sees it |
-| `Music` / `Light` / `Steam` | binary sensor | Read-only accessory state |
+| `Music` / `Steam` | binary sensor | Read-only accessory state |
+| `Light group A` / `B` / `C` | binary sensor | Read-only on / off for each hub light group, with brightness and colour as attributes. See [Light groups](#light-groups) |
 | `Water usage` | switch (configuration) | **Off by default.** The same, from the controller's usage history. On an account with a controller this is the only water usage switch — see [Water usage](#water-usage) |
+
+### Light groups
+
+If the controller has lighting attached, it gets three binary sensors, `Light group A`,
+`Light group B` and `Light group C` — one for each group the controller keeps, the same groups
+the touchscreen sets. They are **read-only**: each reads On or Off, follows the touchscreen, and
+has nothing to switch.
+
+* **Why there is nothing to switch.** Kohler's cloud has no command for a light, so a toggle
+  would promise something Home Assistant cannot do. Use the touchscreen or the Konnect app.
+  Lights you can switch from Home Assistant are planned as a separate device later, not on this
+  one.
+* **Open one for the details.** Tap the sensor to see its history and attributes. The sensor
+  keeps the controller's last values while the group is off. Every attribute is always present,
+  and empty when unknown:
+
+  | Attribute | Meaning |
+  |---|---|
+  | `hub_group` | the controller's own name for the group |
+  | `brightness_percent` | the controller's brightness percentage, as sent (it sometimes sends a value above 100) |
+  | `color_name` | the colour's name, as the controller sends it |
+  | `color_temp_kelvin` | the white's colour temperature in Kelvin, when the controller sends one |
+  | `hs_color` | `[hue in degrees, saturation in percent]`, when the controller sends a colour |
+  | `error_code`, `error_state` | the controller's last error for the group. `0` and `0` is healthy; `1136` with `1` means a light listed in the group did not answer. The controller repeats it on every group and keeps it until it is cleared in the controller's own web page |
+  | `multicolor` | whether the group's bulbs do colour, from the controller's configuration; empty if unknown |
+  | `connectivity` | the group's connectivity, from the controller's configuration; empty if unknown |
+
+* **A group the controller has not reported yet reads `unavailable`** rather than guessing. All
+  three sensors are always created, whether or not you use all three groups.
+* **It is the controller's view, not the bulbs'.** The controller publishes a change a fraction
+  of a second *before* the radio command goes out, so a group can read On a moment before the
+  bulbs do. A group with two or more bulbs does not follow power to a bulb, because the
+  controller ignores the individual bulb reports once a group holds more than one; it follows
+  the touchscreen only. Unplug a bulb that is on and the sensor keeps reading On; the controller
+  marks a silent bulb off only after a minute or so. These are properties of the controller,
+  not of this integration.
+* **A brief ON right after an OFF is held back for a second.** When the `System` switch turns
+  everything off, the controller reports each light group off, on, then off again within about
+  a second. The lights themselves just go off. So an ON that arrives within a second of an OFF
+  is held, and dropped if the OFF follows, which keeps that flash off the card and out of the
+  history. The `System` switch does the same for its lighting part, so it does not flick
+  back on either. A real ON that soon after an OFF shows up to a second late.
+
+The single `Light` binary sensor that earlier versions created is gone; Home Assistant removes
+its entity on the first load of this version. The controller's `System` switch reads on while any light group is
+on, and turning it off turns the lights off — whether a favourite, the touchscreen or an
+automation turned them on.
 
 <details>
 <summary><b>Diagnostic entities</b> — disabled or hidden by default, for protocol work rather than daily use</summary>
@@ -333,7 +381,7 @@ started.
 
 Use the controller's entities when you specifically mean *"the controller is driving this"* —
 for example, only running an automation for showers started from a favourite, or acting on
-`Music` / `Light` / `Steam`, which have no valve equivalent.
+`Music` / `Steam` or the light groups, which have no valve equivalent.
 
 A useful rule: if the automation would still make sense with the controller unplugged, it
 belongs on the valve.
@@ -622,6 +670,256 @@ move files you want to keep first.
 > but the files this integration wrote; if anything else is in there, or the delete cannot
 > finish, the card says so and nothing of yours is touched.
 
+### Zigbee boards: Adding and removing a board
+
+> **Not publicly available.** Zigbee Anthema boards are not available to install from a release:
+> the **Add Zigbee Anthema board** button below does not appear, and the firmware's install page
+> and repository are private. *Getting a board* describes them for reference. From *Adding a
+> board* on, everything applies to a board that is already set up.
+
+**Getting a board.** If your Kohler account has a Kohler Anthem+ controller, its entry on
+**Settings → Devices & Services** shows an **Add Zigbee Anthema board** button, next to **Add hub**,
+and the same choice is in the entry's ⋮ menu. It appears after the first Home Assistant restart
+that follows your first sign-in, so on a new account or a newly added controller, restart Home
+Assistant once. The button adds nothing by itself. It opens four short pages that show how to get a
+board ready:
+
+1. **What it is.** A Zigbee Anthema board turns the Kohler Anthem+ touchscreen into a 3-way switch
+   for Home Assistant: control your lights' on/off, brightness and color from the touchscreen, or
+   use its shortcut to run an automation or switch any other device on and off. The page says what
+   you need: a USB-C data cable, a computer with Chrome or Firefox 151 or newer, and your 2.4 GHz Wi-Fi.
+2. **Install the firmware.** A link opens the
+   [install page](https://frozenmartini.github.io/zigbee-anthema/), where you plug the board
+   into your computer, press **Install**, pick its port and enter your Wi-Fi name and password.
+3. **Pair it with Kohler Anthem+.** A QR code to scan from Kohler Anthem+'s own web page, with the
+   steps that matter: pair one board at a time, unplug the board and plug it back in so it joins,
+   and save it into a group of its own. Never save a light that is already listed: that removes
+   every light and resets your presets and icons.
+4. **Almost done.** The last page ends the button's part. Home Assistant finds the board on your
+   network by itself; from there, *Adding a board* below applies.
+
+The board is an **M5Stack NanoC6**, about US$6, from
+[M5Stack's shop](https://shop.m5stack.com/products/m5stack-nanoc6-dev-kit). Flashing it needs
+Chrome, or Firefox 151 or newer, on a Windows, Mac or Linux computer. It does not work from an
+iPhone, iPad, Android phone, Safari or an older Firefox, and the first page says so if your
+browser is one of those; the check only advises and can be wrong, and it never stops you.
+
+Every Zigbee board is set up from the network, never typed in: switch the board on while it is on
+your Wi-Fi and Home Assistant lists it as discovered under **Settings → Devices & Services**,
+under its own name. All boards sit together in one entry called **Zigbee Anthema boards**, and each
+board is its own device inside it, so the integration card shows the entry once however many boards
+you have.
+
+**Adding a board.** Choose the discovered board and press **Submit**. Submit makes the board
+yours: from then on only this Home Assistant can change it. A board accepts this for 10 minutes
+after it is powered up, or after a short press of its button. If Home Assistant says the window is
+closed, press the board's button once and press Submit again. The first board you add creates the
+**Zigbee Anthema boards** entry and ends with Home Assistant's usual Success window, where you can
+pick an area. Every later board is added to that same entry and ends with the message "*the board's
+name* was added to Zigbee Anthema boards." That message has no area question, so set the area of a
+second or later board on its device page.
+
+If a board you already added comes back on a new address (a new router, say), Home Assistant
+follows it by itself and restarts that board only. You do nothing.
+
+**Removing a board.** Open the board's device page and choose **Delete** from its menu. Home Assistant
+tells the board to give up its claim, so you can add it again later without touching it, and then
+removes the board's device, entities, Mode and Lights to control. The other boards are not touched
+and keep running. If the board is switched off, or cannot be reached, it is removed anyway, and the
+log says to hold the board's button for 10 seconds before adding it again. Deleting the **last**
+board removes the empty **Zigbee Anthema boards** entry as well; the next board you add makes a new
+one. Deleting the whole entry from the integration card releases every board in it the same way.
+
+**Pausing a board.** To stop one board doing anything while keeping it set up, set its **Mode** to
+**None**: its tile then neither follows nor controls your lights, and no tap presses its Button. Its
+claim and its Lights to control are kept, so picking Light, Button or Switch again carries on as
+before. Disabling the board's device or its entities does not stop the board. Disable and Reload
+on the **Zigbee Anthema boards** entry act on every board at once, and so does enabling or disabling
+any board entity, because Home Assistant reloads the whole entry for it: every board restarts.
+
+**When a board stops accepting Home Assistant.** This happens when the board's claim was cleared
+(the 10-second button hold) or when it was claimed by another Home Assistant. Home Assistant
+then asks you to reconnect it: a card in **Settings → System → Repairs** titled with the entry,
+**Zigbee Anthema boards**, and a form that names the board. Hold the board's button for 10 seconds,
+until its light flashes rapidly (red on newer boards), then press **Submit**. That clears only the
+board's claim; its Wi-Fi, Zigbee pairing and settings stay as they are. When several boards need
+this, you get their forms one after another: about a second after you finish one, the next opens,
+and a form you close without finishing comes back within about a minute. Only the board you are
+reconnecting restarts.
+
+Three small limits to know about:
+
+* The Repairs card names the entry, not the board. The form that opens from it names the board.
+* If a board is deleted while the **Configure** window is open, its list is ignored when you press
+  **Submit**; the other boards' lists are saved.
+* If you set boards up with an earlier version, each had an entry of its own, and the first start
+  after updating moves them all into **Zigbee Anthema boards** without re-adding or re-claiming
+  anything (entities, history, Mode and Lights to control stay). A board whose entry you had turned off
+  before updating keeps its entities turned off afterwards: turn them on from the entities list. And if
+  the oldest of those entries was the one turned off, the combined entry stays off, so turn
+  **Zigbee Anthema boards** on from the integration card.
+
+### Zigbee boards: Mode
+
+A **Zigbee Anthema board** joins the controller's Zigbee network as a light in one of its
+light groups, and is its own device in Home Assistant, inside the one **Zigbee Anthema boards**
+entry (*Zigbee boards: Adding and removing a board*). Its **Mode**, on the board's device page,
+says what that group's tile on the Anthem+ touchscreen does:
+
+| Mode | The tile |
+|---|---|
+| **Light** | follows your real lights, and controls them |
+| **Button** | runs your automations, and clears by itself when they have finished |
+| **Switch** | turns on and off, and your automations follow it |
+| **None** | does nothing |
+
+The board's page shows both the **Button** and the **Switch** (the Button from Home Assistant
+2026.7). The one the Mode is not
+using is greyed out (unavailable), and automations that start from it do not run. So you can
+keep a Button automation and a Switch automation both turned on, and choose between them with the
+Mode alone. In Button and Switch mode the tile's brightness and colour are ignored. Use one board
+per light group. Button mode needs Home Assistant 2026.7 or later; on an older version the Mode
+offers None, Light and Switch.
+
+### Zigbee boards: Light
+
+In **Light** mode the board keeps its light group and your real lights in step: what the
+touchscreen does to the group, Home Assistant does to the lights, and when the lights change some
+other way — a wall switch, a scene, an automation — the touchscreen follows. Pick the lights under
+**Configure** on the **Zigbee Anthema boards** entry: it shows every board's **Lights to control**
+on one page, each list under its board's name (a board whose Mode is not Light says so, and keeps
+its list for when it is). Saving restarts only the boards whose list changed; the others keep
+running. Nothing happens in either
+direction while the Mode is not Light, or while the list is empty. A light that goes unavailable (a
+wall switch that cuts its power) counts as off. After a Home Assistant restart the board waits for
+lights that have not loaded yet, so the touchscreen does not flicker off and on; a saved light that
+Home Assistant no longer knows is named in **Configure**, after its board's name, so you can remove it.
+
+### Zigbee boards: Button
+
+Tapping the tile on presses the board's **Button**. Start an automation with the **Button pressed**
+trigger on it:
+
+```yaml
+triggers:
+  - trigger: button.pressed
+    target:
+      entity_id: button.zigbee_anthema_33c544_button
+```
+
+The tile stays lit while the automations the tap started are running, and **clears by itself when
+they have all finished**, but never sooner than 3 seconds after the board turns on, so that the
+controller's dimming fade has ended. The touchscreen itself turns the board on about 2 seconds after
+your tap, so the tile stays lit for about 5 seconds at the least. Your automation does not need to
+turn anything off. The tile **stays lit**
+when something went wrong, so you can see it from the shower:
+
+* an automation stopped on an error, or at a **Stop** action set to stop with an error;
+* no automation ran for the tap at all — none starts from this Button, or the one that does is
+  turned off.
+
+Everything else counts as done and clears the tile: an automation that reached its end; one that
+ended early at a condition among its actions, or at a wait that timed out; one that ignored the tap
+because its own conditions said no; one that ignored it because it was still running from an
+earlier tap (mode **single**). So several automations can share one tile, each choosing its moment
+with conditions — morning and evening, say. Only automations that have started count: one whose
+trigger is still waiting out a **for** does not hold the tile.
+
+Two more cases count as done and clear the tile: a condition among the actions that Home
+Assistant could not check (a template error), which counts as false, as it does in the
+automation's own trace; and an automation turned off, or automations reloaded, while it runs.
+
+A tile that stays lit clears when you tap it off on the touchscreen. Tapping it off while
+automations are running clears the tile at once; the automations carry on to their end.
+
+**Use the Button pressed trigger — not a State trigger, and not the trigger on the board's device
+page.** The Button's state is the time of its last press, and it also changes when the Button comes
+back from greyed out: a Mode change, a Home Assistant restart, the board restarting or losing
+Wi-Fi. A State trigger and the device page's trigger fire on that, and run your automation with no
+tap. Button pressed does not.
+
+**An automation written in YAML needs an `id:`.** From Home Assistant 2026.10.1, an automation without
+one keeps no trace, so the board can see when it finishes but not whether it failed: an error in it
+clears the tile. On earlier versions such an automation is judged by its running count only, with
+the same result: an error in it clears the tile. Automations made in the automation editor always
+have an id.
+
+Pressing the Button from Home Assistant — its **Press**, an action, a voice assistant — runs the same
+automations, as one more way to start them. The board does nothing then: the tile stays dark.
+
+The Button's `released_by` attribute says how the last tap ended: `finished` (its automations
+finished), `zigbee` (tapped off on the touchscreen) or `api` (Home Assistant released it another
+way, such as the Mode being changed during the tap). `press` counts the taps since the board
+started.
+
+### Zigbee boards: Switch
+
+Tapping the tile on turns the board's **Switch** on; tapping it off turns the Switch off. Start an
+automation with a **State** trigger from **Off** to **On**, and add one from **On** to **Off** if
+something should happen when the tile is tapped off:
+
+```yaml
+triggers:
+  - trigger: state
+    entity_id: switch.zigbee_anthema_33c544_switch
+    from: "off"
+    to: "on"
+```
+
+Naming the **from** state leaves out the Switch coming back from greyed out. Avoid the device page's
+"Switch turned on" trigger: it also fires when the Switch comes back from unavailable (the board
+restarted or lost Wi-Fi) while the tile is still on, which runs the automation again for the same
+tap.
+
+Home Assistant never clears the tile by itself in Switch mode. Turning the Switch off from Home
+Assistant (an automation's action, say) clears it; turning it on from Home Assistant does nothing.
+The Switch carries the same `released_by` and `press` attributes as the Button, without `finished`.
+
+### Zigbee boards: Firmware
+
+Each board has a **Firmware** update card on its device page. It shows the version the board runs
+and the newest published release of Zigbee Anthema (`frozenmartini/zigbee-anthema` on GitHub), with
+its release notes. Home Assistant checks for a new release every 6 hours, without an account or
+token. If GitHub cannot be reached it keeps the last answer and logs one warning; until it has had
+a first answer it tries again every 15 minutes.
+
+> **Not publicly available.** The Zigbee Anthema firmware repository is private, so on an
+> install from a release GitHub reports no published release: the card shows the version the
+> board runs and never offers an update.
+
+**Install** downloads the release's image and its `SHA256SUMS`, checks the image against them, and
+only then sends it to the board, which checks it again before it switches over. The card shows the
+board's progress while the image arrives, then says *installing* while the board restarts, and
+finishes when the board reports the new version. Only the latest release can be installed. The
+board keeps its previous firmware, and goes back to it by itself if the new one does not start
+properly.
+
+If the download fails or does not match, the install stops with the reason and nothing on the
+board changes. If the board refuses the image, the card stops and the log says why. If the board
+has not reported the new version within 11 minutes, the card stops showing *installing* and a
+warning in the log names the version the board does report: wait until the board is online again,
+check which version the card shows, and press **Install** again if it is still the old one.
+
+### Zigbee boards: Kohler Anthem+ not following
+
+A **Repairs** card (Settings → System → Repairs) reading "Light group A isn't following" a board
+means the board changed its own light, and its light group on Kohler Anthem+ did not follow. The one
+cause known is another light added to the board's group on the Anthem+ controller's own web page:
+Kohler Anthem+ then ignores what the lights report, so the group stops following. A board must be
+the only light in its group.
+
+To fix it, open the controller's own web page, look at the group the card names, and remove any
+other light from it. **Power every listed light before you save**: a save while a listed light is
+unpowered can make the controller show an error. The card clears by itself the next time the group
+follows the board.
+
+Home Assistant waits 20 seconds for the group to follow an On and 7 seconds for an Off, and raises
+the card after two changes in a row that it did not follow. Kohler Anthem+ is now and then slower
+than that, so two slow changes in a row can show the card when nothing is wrong; it clears at the
+next change. Two limits: it notices at the board's next change of its own, not at
+the moment the other light is paired, and it does nothing while Home Assistant has no connection to
+the Kohler cloud.
+
 ### Water usage
 
 One switch on each device page, called **Water usage**, under **Configuration**, **off by
@@ -777,9 +1075,16 @@ remain exactly `kohler_anthem_plus`.
 Temperature and water units are read from your Konnect account, not chosen here — set them in
 the Konnect app and they follow.
 
-There is no Configure dialog — every setting that can change after setup is an entity on the
-device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), where automations and
-dashboards can reach it too.
+The Kohler account has no Configure dialog — every setting that can change after setup is an
+entity on the device page (`Endless Shower`, `Warmup`, `Warmup Auto-Restore`), where automations
+and dashboards can reach it too. The **Zigbee Anthema boards** entry has one, for each board's Light
+mode: every board's **Lights to control** on one page (see *Zigbee boards: Light*).
+
+Zigbee boards are not typed in here: Home Assistant finds each one by itself as a discovered device,
+and it is removed with **Delete** on its device page. If your account has a Kohler Anthem+ controller,
+**Add Zigbee Anthema board** on this entry shows how to get a board ready to be found (see *Zigbee
+boards: Adding and removing a board*). That button is not publicly available, and does not appear
+on an install from a release.
 
 ### Diagnostics
 
@@ -789,6 +1094,8 @@ detected, what each device is reporting, configured limits — with credentials 
 identity redacted. Kohler's device ids stay in: they name every Konnect product (a valve, a
 controller, a faucet, a toilet) and label every cloud message with the device it is about,
 which is how the report tells one valve from another; they open nothing on their own.
+For Zigbee boards, the integration card's report holds every board, and a board's own device page
+reports only that board. The board's token is redacted in both.
 With a second valve body the report also says so (`second_body`) and lists the words for
 zones 3 and 4 under `zone_words`.
 If you're on hardware other than a K-28212,
@@ -1124,7 +1431,8 @@ Konnect app.
   the Anthem Plus touchscreen overwrites both temperature and flow, so a Home Assistant
   setpoint could not be relied on to stay put. Use `custom_shower`'s *Advanced → Flow*
   field, or `send_valve_hex`, if you need it.
-* **Music, lighting and steam are read-only.** The controller exposes them as state; driving
+* **Music, lighting and steam are read-only.** The controller exposes them as state (the
+  lights as three read-only light group sensors); driving
   them means activating a favourite that includes them. This is the limit of what **Konnect**
   exposes, not what the hardware can do.
 * **Which controller fronts which valve is not knowable.** Nothing on the cloud side says

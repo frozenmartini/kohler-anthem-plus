@@ -6,7 +6,26 @@ Assistant itself needs: the domain, config-entry keys, and tuning.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 DOMAIN = "kohler_anthem_plus"
+
+# Zigbee Anthema's firmware releases, read for the Zigbee boards' Firmware update entity
+# (``light_board/releases.py``, ``light_board/update.py``). One shared coordinator for the
+# whole integration, stored at ``hass.data[RELEASES_KEY]`` — never under
+# ``hass.data[DOMAIN]``, which the unload, services and diagnostics code read as "the
+# accounts".
+ZIGBEE_ANTHEMA_REPO = "frozenmartini/zigbee-anthema"
+ZIGBEE_ANTHEMA_RELEASES_URL = (
+    f"https://api.github.com/repos/{ZIGBEE_ANTHEMA_REPO}/releases/latest"
+)
+RELEASES_INTERVAL = timedelta(hours=6)
+# Until the first answer (GitHub or the network not up when Home Assistant starts).
+RELEASES_RETRY_INTERVAL = timedelta(minutes=15)
+RELEASES_KEY = f"{DOMAIN}_zigbee_anthema_releases"
+# How long the card says "installing" without the board reporting the new version: the
+# first-start check's 10-minute Zigbee window plus a minute.
+INSTALL_WAIT_SECONDS = 660
 
 # Device display names. These also decide entity_id prefixes, because Home Assistant builds
 # entity ids from the device name plus the entity name — so "Anthem Valve" + "Outlet 1"
@@ -17,6 +36,19 @@ DOMAIN = "kohler_anthem_plus"
 # suffixed with its Konnect name. See `coordinator.controller_names`.
 DEVICE_NAME_VALVE = "Anthem Valve"
 DEVICE_NAME_CONTROLLER = "Anthem Plus"
+
+# The model string of the controller's device. The account's "Add Zigbee Anthema board"
+# button (the author's ``_dev/`` package only) is offered only to an account with a device of
+# this model, so the device and that check must read the same constant.
+CONTROLLER_MODEL = "Anthem+ System Controller"
+
+# The account entry's one subentry type: the "Add Zigbee Anthema board" button. It is
+# information only and creates nothing; only the author's ``_dev/`` package offers it, and its
+# page text stays in ``strings.json``.
+SUBENTRY_ADD_BOARD = "zigbee_anthema_board"
+
+# Where the button's two pictures are served (the author's ``_dev/`` package).
+STATIC_URL = "/kohler_anthem_plus/static"
 
 # ---------------------------------------------------------------------------
 # Config-entry keys
@@ -270,6 +302,25 @@ ISSUE_NOT_SET_UP = "endless_shower_not_set_up"
 # one place the folder is still live. Doubles as the `translation_key`.
 ISSUE_OLD_CAPTURE_FOLDER = "old_capture_folder"
 OLD_CAPTURE_DIR = "kohler_anthem_plus_raw"
+
+# Repairs card for a Zigbee board whose light group on the Kohler hub does not follow it: the
+# board changed its own light and the hub's LIGHT_STS for that group did not follow within the
+# window, twice in a row (light_board/following.py). Not fixable from HA; it clears by itself
+# at the next change the hub follows. Doubles as the `translation_key`.
+ISSUE_HUB_NOT_FOLLOWING = "hub_not_following"
+# How long the hub's LIGHT_STS has to show the board's change: 20 s for On, 7 s for Off (owner,
+# 2026-10-23). The hub holds a reported On for about 16-19 s (it has reached 44.6 s) and shows
+# an Off in 1-5 s (7.9 s at most). The reading must arrive inside the window; its blip stand
+# (below) may finish after it, so the window's timer ends FOLLOW_BLIP_SECONDS later.
+FOLLOW_WINDOW_ON_SECONDS = 20
+FOLLOW_WINDOW_OFF_SECONDS = 7
+# Twice in a row: a followed change resets the count, so a single slow hold never raises
+# the card; two consecutive misses is a group the board is not alone in.
+FOLLOW_MISSES_TO_RAISE = 2
+# How long a reading must stand before it counts, so the hub's stop-all blip is not taken for
+# a follow. Equal to blip_hold.BLIP_HOLD_SECONDS; repeated here because this module imports
+# nothing and blip_hold imports Home Assistant (a probe holds the two equal).
+FOLLOW_BLIP_SECONDS = 1.0
 
 ENDLESS_SHOWER_NOTHING_TO_RESTORE = (
     "Endless Shower could not restart the shower, because Home Assistant has no record of "

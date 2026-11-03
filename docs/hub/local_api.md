@@ -538,6 +538,11 @@ The cloud REST read of favourites ([`cloud_api.md`](cloud_api.md) §5.2) had no 
 > switch. `delete_light` makes the bulb leave and takes about 37 s. The scan replies now carry
 > `gateway_id`, `group_separation` and `old_entries`; all in [`lighting.md`](lighting.md).
 >
+> **2026-10-20: the hub is not Sengled-only.** A non-Sengled light (an ESP32-C6 presenting its own
+> Espressif address and maker code) joined through the web UI, was saved and switched. On the
+> unsecured network the web UI accepts any QR content, even plain text, to start the scan. Details:
+> [`lighting.md`](lighting.md#-2026-10-20-the-hub-is-not-sengled-only).
+>
 > Everything in this section is accurate as an *endpoint* reference, but bypassing the
 > §5.6 bug is **not** sufficient to pair a bulb. A Philips Hue Zigbee 3.0 bulb was never
 > admitted by the coordinator across two controlled experiments, while the same bulb
@@ -578,7 +583,9 @@ carry an install code (`$I`), is **unknown** until a real Sengled bulb is tried.
   whole bundle — 0 references to `sengled`/`manufacturercode`/`modelid`). The only
   gate in the browser is the QR `$I` check (below). Any brand-locking, if it
   exists at all, lives in the **coordinator firmware**, not the web app — so
-  another brand's Zigbee bulb *might* pair, but that's untested.
+  another brand's Zigbee bulb *might* pair, but that's untested. *Since tested
+  (2026-10-20): a non-Sengled light joined; no identity check was found in the
+  firmware either ([`lighting.md`](lighting.md#-2026-10-20-the-hub-is-not-sengled-only)).*
 
 ### 5.2 Pairing state machine (from the bundle)
 

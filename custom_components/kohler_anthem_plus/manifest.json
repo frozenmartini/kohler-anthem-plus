@@ -19,5 +19,9 @@
   "requirements": [
     "paho-mqtt>=1.6.1"
   ],
-  "version": "0.4.7"
+  "version": "0.4.7",
+  "zeroconf": [
+    "_zigbee-anthema._tcp.local.",
+    "_kohlerlight._tcp.local."
+  ]
 }
