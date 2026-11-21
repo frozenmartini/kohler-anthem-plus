@@ -335,8 +335,7 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         The Zigbee Anthema boards entry has its own reauth, one board at a time (the flow's
         ``board_id`` context): that board's token was refused, and the fix is a press of
         the board's button, not a password."""
-        # Read from entry_data, not _get_reauth_entry(): that arrived in Core 2024.11, and
-        # the account's reauth must keep working on the older Cores it supports.
+        # entry_data is the entry's stored data, so it carries the boards entry's kind.
         if entry_data.get(board_entry.DATA_KIND) == board_entry.KIND_LIGHT_BOARD:
             return await self.async_step_board_reauth()
         self._kohler_reauth = True

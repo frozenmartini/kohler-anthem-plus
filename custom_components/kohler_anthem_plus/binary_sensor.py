@@ -589,8 +589,6 @@ class ControllerLightGroupSensor(KohlerControllerEntity, BinarySensorEntity):
     **A sensor, not a light** (owner, 2026-10-13). Kohler's cloud has no light command, so an
     entity with a toggle would promise something that cannot happen, and the Anthem Plus card
     is for reading. Switchable lights belong to a separate Zigbee Anthema device, later.
-    Step 0 of the lighting work (0.5.0) built these as ``light`` entities; their unique ids are
-    reused here, in this domain, and ``__init__._REMOVED_DOMAINS`` clears the old rows.
 
     No ``device_class``: Home Assistant's ``light`` class reads "Detected" / "Clear", and the
     card should say On / Off. Brightness, colour and the group's last error are attributes, so

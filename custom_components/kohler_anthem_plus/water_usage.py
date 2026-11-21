@@ -135,8 +135,6 @@ def water_usage_store(hass: HomeAssistant, entry_id: str) -> Store:
 
     `{"devices": {device_id: {"daily": {"unit": "gal"}}}}`: the unit each device's water
     statistic was last written in, which it keeps while it has rows (`WaterUsage._async_plan`).
-    Older builds kept more per device (a `per_shower` set beside `daily`, or the first build's
-    flat `{"volume": …}`); only `["daily"]["unit"]` is read, and the next save writes this shape.
     """
     from homeassistant.helpers.storage import Store
 
@@ -387,8 +385,7 @@ class WaterUsage:
     async def async_set(self, device_id: str, on: bool) -> None:
         """The switch turned on or off. Saved in the entry's options, read live from there.
 
-        The device's options entry holds only `{"daily": on}` from then on: a `per_shower` key
-        an older build left there is dropped. A device with no switch raises `KeyError`.
+        The device's options entry holds only `{"daily": on}`. A device with no switch raises `KeyError`.
         """
         device = self.devices[device_id]
         was_on = device.switch()

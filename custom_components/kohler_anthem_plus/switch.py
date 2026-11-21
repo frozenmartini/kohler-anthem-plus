@@ -29,7 +29,6 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from homeassistant.helpers.entity import EntityCategory
@@ -74,7 +73,6 @@ async def async_setup_entry(
         await board_switch.async_setup_entry(hass, entry, async_add_entities)
         return
     coordinator: KohlerAnthemPlusCoordinator = hass.data[DOMAIN][entry.entry_id]
-    _async_remove_retired_water_rows(hass, coordinator)
     entities: list[SwitchEntity] = []
     # A valve has a "Water usage" switch only on an account with no controller.
     usage_valves = {device.device_id for kind, device in usage_devices(coordinator) if kind == "valve"}
@@ -105,42 +103,6 @@ async def async_setup_entry(
         ]
 
     async_add_entities(entities)
-
-
-def _async_remove_retired_water_rows(hass: HomeAssistant, coordinator: KohlerAnthemPlusCoordinator) -> None:
-    """Remove the registry rows of "Water usage" switches that no longer exist.
-
-    Until 2026-11-01 every device had two: the per-shower one, `<device id>_water_usage`, now
-    gone everywhere, and the daily one, `<device id>_water_usage_daily`, which is the one
-    "Water usage" switch now. A valve on an account with a controller has none
-    (`usage_devices`), so its daily row goes too. Left in place, each would come back as an
-    unavailable switch that invites a toggle doing nothing. Their statistics are the user's
-    to delete; nothing here touches recorder data.
-
-    Looked up by exact unique id, never by suffix, and nothing else is removed. Nothing here
-    may stop the platform loading, so a failure is logged and the next row is tried.
-
-    The combo rule is read from this setup's account alone. Should Kohler ever leave the
-    controller out of one setup, the valve's switch comes back for that setup and the next
-    one removes its row again, with any rename (accepted, owner 2026-11-02; never seen).
-    """
-    try:
-        registry = er.async_get(hass)
-        keep = {device.device_id for _kind, device in usage_devices(coordinator)}
-        retired = [f"{device.device_id}_water_usage" for device in [*coordinator.controllers, *coordinator.valves]]
-        retired += [f"{valve.device_id}_water_usage_daily" for valve in coordinator.valves if valve.device_id not in keep]
-    except Exception:  # noqa: BLE001 - the switches must load whatever the registry says
-        _LOGGER.warning("Could not look for retired water usage switches", exc_info=True)
-        return
-    for unique_id in retired:
-        try:
-            entity_id = registry.async_get_entity_id("switch", DOMAIN, unique_id)
-            if entity_id is None:
-                continue
-            registry.async_remove(entity_id)
-            _LOGGER.info("Removed the retired water usage switch %s", entity_id)
-        except Exception:  # noqa: BLE001
-            _LOGGER.warning("Could not remove the retired water usage switch %s", unique_id, exc_info=True)
 
 
 class OptimisticSwitchMixin(OptimisticOptionMixin):
