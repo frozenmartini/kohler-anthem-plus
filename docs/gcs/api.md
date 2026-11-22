@@ -415,7 +415,10 @@ and is recorded here so nobody has to recover it again.
 off by default): the valve's switch reads `gcs-usage` (only on an account with no controller),
 the controller's reads [`hub-usage`](#hub-usage--the-same-litres-keyed-by-the-controller).
 One switch per device, read at 00:05 UTC for every closed day its own statistic is missing,
-and at once when the switch is turned on. A statistic with no rows is filled whole: one
+and at once when the switch is turned on. The same `Interval=Day` request also covers the 7 days
+up to and including the statistic's newest row, so a normal day asks for 9 days (`FromDate`
+7 written days back, `ToDate` today); those 7 are compared with the reply and rewritten from
+the first that differs. A statistic with no rows is filled whole: one
 `Interval=Month` request from `FromDate=2022-01-01` to today finds the first month with
 water, then one `Interval=Day` request from the first of that month to today (a longer span
 would split at 1,750 days, oldest first). On `hub-usage`, this read (59 months from 2022-01-01)

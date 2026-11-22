@@ -727,6 +727,11 @@ WATER_USAGE_IMPORT_FROM = "2022-01-01"
 # can ask for) in one reply for both the valve and the controller, in under 2 s; 1,750 keeps a
 # margin, so an import is one request. (Was 120, from 124 days accepted on 2026-11-01.)
 WATER_USAGE_CHUNK_DAYS = 1750
+# Each read re-checks this many days up to the statistic's newest row against Kohler's reply and
+# writes again, with every row after it, a day Kohler now reports differently (owner,
+# 2026-11-21: "We need to add the safe guard", "Yes, 7 days"). The request starts there, so a
+# normal 00:05 read asks for 9 days in one request instead of 2.
+WATER_USAGE_RECHECK_DAYS = 7
 # The shower time statistic (`…:shower_time_daily_<device>`, minutes from `onDuration`) is off:
 # the switch writes water only. Owner, 2026-11-02: "I don't want to create time statistic
 # without having proper place to show like water consumption." The code is kept; True brings

@@ -16,6 +16,16 @@ A day the reply leaves out, or a write that fails, stops that statistic there; o
 minutes later, or the next day's read, asks for it again. A hole between older rows is not
 looked for: to fill one, delete the statistic and the switch refills it.
 
+**The last 7 written days are re-checked** on every read (`WATER_USAGE_RECHECK_DAYS`; owner,
+2026-11-21: "We need to add the safe guard", "Yes, 7 days"). The same request starts at the
+7th day up to the newest row, and each of those rows is compared with Kohler's number for its
+day. From the first that differs, that row and every row after it are written again, with
+Kohler's numbers and the running total shifted, in one write: Home Assistant updates a row
+written again at the same hour rather than adding one. A day Kohler now reports lower is
+corrected too, so the statistic stays the day as Kohler reports it. A re-checked day the reply
+leaves out keeps its amount. A row not at noon UTC is never rewritten, and nothing before it is
+re-checked. Older days are never read again.
+
 **The whole history when the statistic is empty.** One `Interval=Month` read from
 `WATER_USAGE_IMPORT_FROM` (2022-01-01) to today finds the first month with water; the days
 from the first of that month are then read in chunks of at most `WATER_USAGE_CHUNK_DAYS`,
@@ -44,7 +54,9 @@ next 00:05 does.
 
 **What the journal records** (`water_usage`, in the Report Log): every switch change, the
 import's month read, each day `request` as it goes out, and each chunk `filled` with Kohler's
-raw reply and every statistics row written, with the statistic's id and unit. Times are UTC.
+raw reply and every statistics row written, with the statistic's id and unit; a re-check that
+rewrote rows is `corrected` (each changed day's old and new amount), one that could not compare
+a day is `recheck_skipped`. Times are UTC.
 
 ⚠️ **The Energy dashboard's settings are Home Assistant's internal API** (`energy.data`), not
 one meant for integrations. A release can change it without notice, so the call is guarded:
@@ -65,13 +77,17 @@ from typing import TYPE_CHECKING, Any
 
 from .anthem_plus.usage import (
     GALLONS_PER_LITRE,
+    RECHECK_TOLERANCE,
     chunks,
     day_noon,
     days_between,
+    first_difference,
     first_month_with_water,
     parse_months,
     parse_usage,
+    recheck_start,
     rows_for,
+    rows_from,
     statistic_slug,
 )
 from .const import (
@@ -82,6 +98,7 @@ from .const import (
     WATER_USAGE_DAILY_HOUR,
     WATER_USAGE_DAILY_MINUTE,
     WATER_USAGE_IMPORT_FROM,
+    WATER_USAGE_RECHECK_DAYS,
     WATER_USAGE_RETRY_SECONDS,
     WATER_USAGE_SHOWER_TIME,
     WATER_USAGE_STORE_VERSION,
@@ -185,6 +202,26 @@ class UsageStatistic:
         self._read = True
         return self._last
 
+    async def async_rows(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """The hourly rows from `start` up to, not including, `end`, oldest first, read fresh.
+
+        What a read re-checks against Kohler's reply: the last written days.
+        """
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import statistics_during_period
+
+        found = await get_instance(self._hass).async_add_executor_job(
+            statistics_during_period, self._hass, start, end, {self.statistic_id}, "hour", None, {"state", "sum"}
+        )
+        return [
+            {
+                "start": datetime.fromtimestamp(row["start"], timezone.utc),
+                "state": float(row.get("state") or 0.0),
+                "sum": float(row.get("sum") or 0.0),
+            }
+            for row in (found or {}).get(self.statistic_id) or []
+        ]
+
     async def async_newest(self) -> dict[str, Any] | None:
         """The newest row, read fresh from the recorder rather than from what is kept here.
 
@@ -229,6 +266,18 @@ class UsageStatistic:
         rows = rows_for(await self._async_last(), points)
         self._write(rows)
         self._last = rows[-1]
+        return rows
+
+    async def async_write_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Write `rows` as given, in one write; a row at an hour that has one replaces it.
+
+        A re-check's rewrite: the rows from the first day that differs, their sums already
+        built (`rows_from`), then any new days. The newest of them is the newest row after.
+        """
+        if not rows:
+            return []
+        self._write(rows)
+        self._last, self._read = rows[-1], True
         return rows
 
 
@@ -523,17 +572,22 @@ class WaterUsage:
         except Exception as err:  # noqa: BLE001 - the recorder could not say; the retry asks again
             self._read_failed(device, trigger, requested_at, err, None, stage="statistics")
             return
+        for name in _STATISTICS:
+            if plan[name]["off_noon"]:
+                self._note("recheck_skipped", device, trigger=trigger, statistic=name, days=plan[name]["off_noon"],
+                           reason="a row not at noon UTC is not rewritten, nor anything before it")
         if any(plan[name]["start"] is None for name in _STATISTICS):
             if not await self._async_import_start(device, trigger, plan, today, requested_at):
                 return
         for name in _STATISTICS:
             if plan[name]["start"] is not None:  # an empty statistic with no water stays empty
                 plan[name]["days"] = days_between(plan[name]["start"], yesterday)
-        wanted = [name for name in _STATISTICS if plan[name]["days"]]
+        wanted = [name for name in _STATISTICS if plan[name]["days"] or plan[name]["recheck"]]
         if not wanted:
             self._note("up_to_date", device, trigger=trigger, plan=_plan_summary(plan))
             return
-        first = min(plan[name]["start"] for name in wanted)
+        first = min(_row_day(plan[name]["recheck"][0]) if plan[name]["recheck"] else plan[name]["start"]
+                    for name in wanted)
         await self._async_chunks(device, trigger, plan, chunks(first, today, WATER_USAGE_CHUNK_DAYS), requested_at)
 
     async def _async_plan(self, track: Track) -> dict[str, dict[str, Any]]:
@@ -543,18 +597,37 @@ class WaterUsage:
         statistic is planned on its own, so a shower time that failed to write is caught up
         without writing the water again.
 
+        `recheck` is the rows of the last `WATER_USAGE_RECHECK_DAYS` days up to the newest,
+        oldest first, read fresh: the rows this read compares with Kohler's reply. Only rows at
+        noon UTC, and only those after the newest row that is not (`off_noon` lists their
+        days): a rewrite from before such a row would leave its running total behind.
+
         The water's unit is settled here: the saved one while it has rows, else the account's,
         so a statistic the owner deleted is imported again in the account's unit.
         """
         plan: dict[str, dict[str, Any]] = {}
         for name in _STATISTICS:
-            last = await track.statistic(name).async_newest()
+            statistic = track.statistic(name)
+            last = await statistic.async_newest()
             newest = last["start"].astimezone(timezone.utc).date() if last else None
+            recheck: list[dict[str, Any]] = []
+            off_noon: list[str] = []
+            if last:
+                window = day_noon(recheck_start(newest, WATER_USAGE_RECHECK_DAYS).isoformat())
+                for row in await statistic.async_rows(window, last["start"] + timedelta(hours=1)):
+                    day = row["start"].astimezone(timezone.utc).date()
+                    if row["start"] == day_noon(day.isoformat()):
+                        recheck.append(row)
+                    else:
+                        off_noon.append(day.isoformat())
+                        recheck = []
             plan[name] = {
                 "newest": newest,
                 "start": newest + timedelta(days=1) if newest else None,
                 "importing": False,
                 "days": [],
+                "recheck": recheck,
+                "off_noon": off_noon,
             }
         track.water.unit = (track.saved_unit or self.unit) if plan["water"]["newest"] else self.unit
         return plan
@@ -605,10 +678,13 @@ class WaterUsage:
         """Request each chunk oldest first and write it as it arrives.
 
         A failed request, a day the reply leaves out, or a failed write arms the one retry;
-        what was written before stays, and the retry plans from the new newest row.
+        what was written before stays, and the retry plans from the new newest row. The
+        re-checked rows in a chunk are compared first (`_recheck`); a difference rewrites them
+        from there, and the chunk's new days follow in the same write.
         """
         track = device.track
         wanted = {name: set(plan[name]["days"]) for name in _STATISTICS}
+        held = {name: plan[name]["recheck"] for name in _STATISTICS}
         # Importing and no row yet: zero days are skipped until the first day with water.
         waiting = {name: plan[name]["importing"] for name in _STATISTICS}
         stopped: dict[str, Any] = {}
@@ -619,7 +695,8 @@ class WaterUsage:
                 break  # off or unloaded mid-import: no more requests, no retry; what was written stays
             chunk = f"{number}/{len(ranges)}"
             days = days_between(date.fromisoformat(from_date), date.fromisoformat(to_date))
-            targets = [name for name in _STATISTICS if name not in stopped and wanted[name] & set(days)]
+            targets = [name for name in _STATISTICS if name not in stopped
+                       and (wanted[name] & set(days) or any(_row_day(row).isoformat() in days for row in held[name]))]
             if not targets:
                 continue
             self._note("request", device, trigger=trigger, interval="Day", from_date=from_date, to_date=to_date,
@@ -653,17 +730,29 @@ class WaterUsage:
                         continue
                     waiting[name] = False
                     points.append((day_noon(day), totals[day][index] * scale))
-                if points:
+                rewrite, changes = self._recheck(device, trigger, name, held[name], days, totals, scale, index)
+                if rewrite or points:
+                    statistic = track.statistic(name)
                     try:
-                        written = await track.statistic(name).async_add_rows(points)
+                        if rewrite:
+                            written = await statistic.async_write_rows([*rewrite, *rows_for(rewrite[-1], points)])
+                        else:
+                            written = await statistic.async_add_rows(points)
                     except Exception as err:  # noqa: BLE001 - logged; the retry or the next read writes it
-                        first_day = points[0][0].date().isoformat()
+                        first_day = (rewrite[0]["start"] if rewrite else points[0][0]).date().isoformat()
                         chunk_stopped[name] = {"day": first_day, "error": _describe(err)}
                         _LOGGER.warning("%s: %s from %s not written; the next read retries it: %s",
                                         device.name, name, first_day, err)
                         written = []
                     if written:
                         wrote = True
+                    if written and rewrite:
+                        # Later chunks compare against, and build on, the rows as now written.
+                        held[name] = [*held[name][: len(held[name]) - len(rewrite)], *rewrite]
+                        self._note("corrected", device, trigger=trigger, chunk=chunk, statistic=name,
+                                   statistic_id=statistic.statistic_id, unit=statistic.unit,
+                                   **{"from": _row_day(rewrite[0]).isoformat()}, changes=changes,
+                                   rewritten=len(rewrite))
                     rows[name] = [{"day": row["start"].date().isoformat(), "start": row["start"].isoformat(),
                                    "state": row["state"], "sum": row["sum"]} for row in written]
             stopped.update(chunk_stopped)
@@ -683,6 +772,36 @@ class WaterUsage:
             await self._async_save()
         if retry:
             self._arm_retry(device, trigger)
+
+    def _recheck(
+        self, device: DeviceUsage, trigger: str, name: str, held: list[dict[str, Any]], days: list[str],
+        totals: dict[str, tuple[float, float]], scale: float, index: int,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The rows to write again for `name` after this chunk's reply, and the days that changed.
+
+        `held` is the statistic's re-checked rows, oldest first, up to its newest. Each one whose
+        day is in the chunk is compared with Kohler's amount for it; from the first that
+        differs, every held row is written again (`rows_from`), with Kohler's amount where the
+        reply has its day and the row's own where it does not, each sum moved by the change up
+        to it (a sum adjusted by hand stays adjusted). Nothing to write is `([], [])`. A
+        re-checked day the reply leaves out is noted `recheck_skipped`.
+        """
+        in_chunk = [row for row in held if _row_day(row).isoformat() in days]
+        left_out = [_row_day(row).isoformat() for row in in_chunk if _row_day(row).isoformat() not in totals]
+        if left_out:
+            self._note("recheck_skipped", device, trigger=trigger, statistic=name, days=left_out,
+                       reason="the reply left these days out; their rows stay")
+        kohler = {row["start"]: totals[_row_day(row).isoformat()][index] * scale
+                  for row in in_chunk if _row_day(row).isoformat() in totals}
+        differs = first_difference(held, kohler)
+        if differs is None:
+            return [], []
+        tail = held[differs:]
+        rewrite = rows_from(tail, kohler)
+        changes = [{"day": _row_day(old).isoformat(), "old": old["state"], "new": new["state"],
+                    "difference": new["state"] - old["state"]}
+                   for old, new in zip(tail, rewrite) if abs(new["state"] - old["state"]) > RECHECK_TOLERANCE]
+        return rewrite, changes
 
     def _read_failed(
         self, device: DeviceUsage, trigger: str, requested_at: datetime, err: BaseException, payload: Any,
@@ -746,8 +865,15 @@ def _plan_summary(plan: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "from": days[0] if days else None,
             "to": days[-1] if days else None,
             "days": len(days),
+            "recheck_from": _row_day(entry["recheck"][0]).isoformat() if entry.get("recheck") else None,
+            "recheck_days": len(entry.get("recheck") or []),
         }
     return summary
+
+
+def _row_day(row: dict[str, Any]) -> date:
+    """The UTC day a statistics row is on."""
+    return row["start"].astimezone(timezone.utc).date()
 
 
 def _water_factor(unit: str) -> float:

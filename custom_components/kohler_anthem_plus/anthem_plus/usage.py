@@ -13,6 +13,11 @@ an import: one month read finds the first month with water (`parse_months`,
 `first_month_with_water`), and the days from there are read in chunks (`chunks`), oldest
 first; zero days before the first day with water are not written.
 
+Each read also re-checks the statistic's last written days (`recheck_start`, the 7 days up to its
+newest row): a day whose amount differs from Kohler's reply (`first_difference`) is written
+again with Kohler's number, and so is every row after it, each sum moved by the change
+(`rows_from`), so the later days keep their own amounts.
+
 `water_usage.py` drives this from Home Assistant; everything here is plain data in and out.
 """
 
@@ -173,6 +178,55 @@ def rows_for(last: dict[str, Any] | None, points: list[tuple[datetime, float]]) 
     for hour, amount in points:
         last = next_row(last, hour, amount)
         rows.append(last)
+    return rows
+
+
+def recheck_start(newest: date, days: int) -> date:
+    """The first day a read re-checks: `days` days up to and including `newest`, the newest row's day.
+
+    Rows are written every day, 0 included, so these are the statistic's last `days` written
+    days; a statistic with fewer rows re-checks what it has.
+    """
+    if days < 1:
+        raise ValueError(f"a re-check must be at least one day, not {days}")
+    return newest - timedelta(days=days - 1)
+
+
+#: How far a written row may sit from Kohler's number and still be the same day: a gallon row is
+#: Kohler's integer litres times `GALLONS_PER_LITRE`, so an unchanged day compares equal or
+#: within a rounding of the stored float.
+RECHECK_TOLERANCE = 1e-6
+
+
+def first_difference(
+    written: list[dict[str, Any]], kohler: dict[datetime, float], tolerance: float = RECHECK_TOLERANCE
+) -> int | None:
+    """The index in `written` (oldest first) of the first row whose `state` is not Kohler's amount.
+
+    `kohler` maps a row's `start` to Kohler's amount in the statistic's unit. A row with no
+    amount there (the reply left its day out) is not compared. None when nothing differs.
+    """
+    for index, row in enumerate(written):
+        amount = kohler.get(row["start"])
+        if amount is not None and abs(amount - row["state"]) > tolerance:
+            return index
+    return None
+
+
+def rows_from(written: list[dict[str, Any]], kohler: dict[datetime, float]) -> list[dict[str, Any]]:
+    """`written` (oldest first, from the first day that differs) as a re-check writes it again.
+
+    Each row's `state` is Kohler's amount for its `start` where `kohler` has one, else its own,
+    and its `sum` moves by every change up to and including it. So the first row's total starts
+    from the one before it (its `sum − state`), and a later row keeps its own step from the row
+    before: a sum adjusted by hand (Home Assistant's Adjust sum) or a hole's water is not lost.
+    """
+    rows: list[dict[str, Any]] = []
+    shift = 0.0
+    for row in written:
+        amount = kohler.get(row["start"], row["state"])
+        shift += amount - row["state"]
+        rows.append({"start": row["start"], "state": amount, "sum": row["sum"] + shift})
     return rows
 
 

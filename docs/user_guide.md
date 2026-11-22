@@ -935,6 +935,10 @@ device's usage history.
 * **At 00:05 UTC every day,** for every closed day it is missing. It finds those days from
   its own statistic: every closed day after the newest one written, however many that is.
   The day in progress is never written.
+* **Each read also checks the last 7 written days again,** in the same request. A day whose
+  total Kohler now reports differently (water that reached Kohler late, say) is written
+  again with Kohler's number, and the days after it are shifted to match, so Energy keeps
+  showing each day as the Konnect app does. Older days are not read again.
 
 A Home Assistant restart reads nothing; the next 00:05 UTC does. A day it could not get
 (Kohler did not answer, or Home Assistant was off at 00:05 UTC) is asked for again by a retry
@@ -954,9 +958,9 @@ request fails part-way, the days already written stay and the retry continues fr
 one.
 
 > On an account that has only a valve, the monthly read goes to the valve's own usage history.
-> It has worked on another valve-only account over about a year. The long read from January
-> 2022 has not been tried on a valve. If Kohler refuses it, the switch retries as above and
-> writes nothing until it works. The refusal, with Kohler's reply, is in the
+> The same long read works on a valve: one request for 1,767 days (January 2022 to November
+> 2026) came back whole, zero days included. If Kohler ever refuses it, the switch retries as
+> above and writes nothing until it works. The refusal, with Kohler's reply, is in the
 > [Report Log](#the-report-log-switch): turn on the valve's **Report Log** switch, then turn
 > **Water usage** off and on. Open an issue with that file if you see this.
 
@@ -1034,6 +1038,25 @@ app's controller screen shows; the litres are identical on both.
 > integrations, and a Home Assistant release could change it. If it fails, a warning in the
 > log says so and everything else works: add the statistic yourself under **Individual water
 > devices**.
+
+#### Why water usage is daily, not per shower
+
+An earlier build of this switch read Kohler right after each shower and wrote the water in
+the hour the shower ended, which put an evening shower on your own date. It was dropped before
+any release, for one reason: **Kohler keeps one total per UTC day and no shower times**, so
+water that a per-shower read missed (a failed read, a restart, a day or more with Home
+Assistant off) can only be filled back as whole Kohler days, never as the showers it was.
+Whole days are what the switch writes, and they match the Konnect app's days row for row.
+The cost is that an evening shower can fall on the next UTC day: 5 PM to 5 PM in US Pacific
+summer time, 4 PM to 4 PM in winter.
+
+Because each read starts after the statistic's newest row, a day missed, a day written and a
+day missed again are all filled at the next read; nothing is lost. A hole you made yourself by
+deleting rows in the middle is the one thing it does not look for.
+
+More: [Water usage: guide, how-to and how it works](water_usage.md), and the full
+[decision record](decision_water_usage_per_day.md), with the comparison numbers and the gap
+cases.
 
 ## Requirements
 
