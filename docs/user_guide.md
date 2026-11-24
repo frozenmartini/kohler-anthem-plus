@@ -180,7 +180,6 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Endless Shower` | switch | Re-open a zone the valve closed on its run-time limit |
 | `Status` | sensor | `Water Running`, `Paused`, `Warming Up`, `Idle` |
 | `At Temperature` | binary sensor | Whether the water has reached its setpoint |
-| `Zone 3 Temperature` / `Zone 4 Temperature` | sensor | **Only with a second valve body.** Read-only: the temperature the valve reports for that zone of the second body. They appear when the valve first reports a second body and stay from then on — see [Two valve bodies](#known-limitations) |
 | `Water usage` | switch (configuration) | **Off by default.** Water used into Home Assistant's statistics and the Energy dashboard, read from the valve's usage history. **Valve-only accounts only:** when the account has an Anthem+ controller, the controller's switch is the one to use. See [Water usage](#water-usage) |
 
 ### Anthem+ controller
@@ -196,6 +195,30 @@ becomes `switch.anthem_plus_master_bath_shower` and `switch.anthem_valve_shower`
 | `Music` / `Steam` | binary sensor | Read-only accessory state |
 | `Light group A` / `B` / `C` | binary sensor | Read-only on / off for each hub light group, with brightness and colour as attributes. See [Light groups](#light-groups) |
 | `Water usage` | switch (configuration) | **Off by default.** The same, from the controller's usage history. On an account with a controller this is the only water usage switch — see [Water usage](#water-usage) |
+
+### Two valves on the Anthem+ controller
+
+The controller has two zones, zone 1 and zone 2, and each zone has up to six outlets. With one
+four- or six-port valve the ports are split half and half: ports 1 to 3 are zone 1 and ports 4
+to 6 are zone 2. With two valves each valve is a whole zone: the first valve is zone 1 with all
+of its ports, up to six, and the second valve is zone 2 with up to six more. Which valve is
+zone 1 is set on the controller's own screen ("Swap Valves 1 and 2").
+
+* The outlets show as `Zone 1 Outlet 1` to `Zone 1 Outlet 6` and `Zone 2 Outlet 1` to
+  `Zone 2 Outlet 6` on the Anthem+ controller's device. Only the outlets the zone has appear.
+* There is one temperature and one flow for each zone, so there is one `Zone N Temperature`
+  per zone and no separate temperature for the second valve.
+* Nothing controls one valve on its own: the `Shower` switch and the favourites run the whole
+  system, as they do with one valve.
+* **Reload the integration after adding a valve** (Settings → Devices & services → Kohler Anthem
+  Plus → the three dots → Reload). The layout is read once, when the integration sets up.
+* **Outlets renumber.** With one valve, `Zone 2 Outlet 1` is the valve's port 4. After the second
+  valve is added, the first valve's ports 4 to 6 become `Zone 1 Outlet 4` to `Zone 1 Outlet 6`,
+  and `Zone 2 Outlet 1` is the second valve's port 1. Automations that use the old names need a
+  look.
+
+This has not been tried on a house with two valves. If you have one, attach the diagnostics
+(see [Diagnostics](#diagnostics)) to an issue and say what you see.
 
 ### Light groups
 
@@ -257,9 +280,9 @@ automation turned them on.
 | `Last Update` | both | Timestamp of the most recent message |
 | `Connection Last Checked` | both | Timestamp of the last cloud reachability check. The companion to `Reachable Online`, which tells you *what* the last answer was but not *how fresh* it is |
 | `Report Log` | both | Switch; one-file bug-report capture — every raw MQTT message plus the integration's own decision records — see [The Report Log switch](#the-report-log-switch) |
-| `Zone N Hex` | valve | The current command word for that zone — copy it into `send_valve_hex`. Zones 3 and 4 (a second valve body) are read-only: the word is for reading, not for sending |
+| `Zone N Hex` | valve | The current command word for that zone — copy it into `send_valve_hex`. |
 | `Zone N Outlet M Max Run Time` | valve | That outlet's configured run-time ceiling, in seconds |
-| `Zone N Active` | valve | Whether that zone is currently running water. For zones 3 and 4 the attributes list the open outlets, numbered after the first body's outlets |
+| `Zone N Active` | valve | Whether that zone is currently running water. |
 | `Preset Active` | valve | Whether a stored preset (2 to 10) is driving the valve. It stays **off** while the default shower runs, however it was started — the `Shower` switch, the touchscreen, the app or an outlet switch — because the default shower is not run as a preset |
 | `Warmup Auto-Restore` | valve | Switch; puts warmup back when something silently disables it |
 
@@ -1119,8 +1142,9 @@ controller, a faucet, a toilet) and label every cloud message with the device it
 which is how the report tells one valve from another; they open nothing on their own.
 For Zigbee boards, the integration card's report holds every board, and a board's own device page
 reports only that board. The board's token is redacted in both.
-With a second valve body the report also says so (`second_body`) and lists the words for
-zones 3 and 4 under `zone_words`.
+On an Anthem+ controller the report shows, for each zone, the outlet count the controller
+reports (`configuredoutlets`), `portsavailable`, how many outlet slots have a type set, and the
+firmware of each zone's valve, so a two-valve house can be told apart from a one-valve one.
 If you're on hardware other than a K-28212,
 attaching that file to an issue is the single most useful thing you can send.
 
@@ -1465,13 +1489,11 @@ Konnect app.
   same shower, as before.
 * **Two valve bodies.** Anthem+ can run two bodies as one system. Showers, favourites and
   water usage work the same as with one: a shower runs as a favourite, the simple shower is
-  the default, and the controller's water usage history covers both bodies. The second body's
-  zones 3 and 4 show up **read-only** — `Zone 3 Temperature`, `Zone 3 Hex` and `Zone 3
-  Active`, and the same for zone 4 — once the valve first reports a second body, and they stay
-  from then on. Their outlets are numbered after the first body's, and you work out which is
-  which in your own bathroom. Nothing here commands the second body, and nothing here has yet
-  been tried against a real one: the entities were built from the protocol and tested on
-  synthesized messages, so open an issue if they read wrong. A body given its own
+  the default, and the controller's water usage history covers both bodies. The controller
+  has only zone 1 and zone 2, so with two valves each valve is a whole zone; see
+  [Two valves on the Anthem+ controller](#two-valves-on-the-anthem-controller). Nothing here
+  commands one valve on its own, and nothing here has yet been tried against a two-valve
+  house. A body given its own
   touchscreen can join the cloud as its own valve; it then gets its own device here, like the
   two valves in [Katherine Dubé's (kedube) fork](https://github.com/kedube/ha-kohler-konnect). See
   [`architecture.md`](architecture.md) on `parts.valve1` / `parts.valve2`.

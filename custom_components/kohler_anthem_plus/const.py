@@ -78,12 +78,6 @@ CONF_MOBILE_DEVICE_ID = "mobile_device_id"
 # here once, at setup, by `KohlerAnthemPlusCoordinator._migrate_valve_settings`.
 # Reload-ignored in both lists for the same reason every one of those keys was.
 CONF_VALVES = "valves"
-# A valve with a second physical body under its controller (zones 3 and 4, `secondaryValve2`/`3`),
-# remembered once the valve first reports one. A per-valve key under `CONF_VALVES`, so reload-ignored.
-CONF_SECOND_BODY = "second_body"
-# Sent with the valve's device id when that first report arrives, so the read-only zone 3 and 4
-# entities are added at once rather than at the next start.
-SIGNAL_SECOND_BODY = "kohler_anthem_plus_second_body_{entry_id}"
 # The "Water usage" switch, one per device, keyed by device id: `{device_id: {"daily": bool}}`
 # (the key the daily switch always had). Reload-ignored: the switch writes it, and
 # `water_usage.py` reads it live. See `WaterUsage`.

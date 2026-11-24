@@ -66,6 +66,10 @@ immediately. No scene to apply, no confirm step.
 <br><br>
 <b>Every valve on the account</b> — one device per Anthem valve and per controller, each with
 its own entities and settings.
+<br><br>
+<b>Water usage in Energy</b> — your whole history, back to your first shower, one day at a time
+and matching the Konnect app. One switch counts the whole system, on the controller if you have
+one.
 </td>
 <td valign="top" width="50%">
 <b>HIGHLIGHTS</b><br><br>
@@ -76,8 +80,12 @@ its own entities and settings.
 <b>Stop everything at once</b> — one switch ends the shower, music, steam and light together. The
 touchscreen makes you stop each of them separately.
 <br><br>
-<b>Music, steam and light</b> — each reported as its own sensor. Music needs Kohler's
+<b>Music, steam and light groups A–C</b> — each reported as its own sensor. Music needs Kohler's
 K-30319 amplifier; it is not built into the controller.
+<br><br>
+<b>Water usage in Energy</b> — your whole history, back to your first shower, one day at a time
+and matching the Konnect app. One switch counts the whole system, on the controller if you have
+one.
 </td>
 </tr>
 

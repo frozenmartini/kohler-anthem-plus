@@ -41,14 +41,16 @@ OFF = "OFF"
 #   WRITE water.zoneN.outlets     = a list of 0-BASED POSITIONS to open
 #
 # The MQTT SHOWER_VALVE_STS message reports the same 6-slot array per zone, e.g.
-# [1,0,0,0,0,0] meaning that zone's outlet 1 is on. Every array is padded to six slots
-# regardless of hardware; only the leading slots for THAT zone's valve carry meaning —
-# three on a K-28210/K-28212, two on a K-28209 or either half of a K-28211. The trailing
-# slots are always zero and must be ignored, not read as extra outlets.
-#
-# A zone maps to a valve: zone1 is valve1, zone2 is valve2.
-OUTLETS_PER_ZONE = 3
-ZONE_ARRAY_SLOTS = 6
+# [1,0,0,0,0,0] meaning that zone's outlet 1 is on. The controller has two zones, and only
+# the leading slots for the outlets THAT zone has carry meaning:
+#   - One valve: the valve splits half and half, ports 1-3 in zone 1 and 4-6 in zone 2 —
+#     three per zone on a K-28212, two on a K-28211, one zone only on a K-28209/K-28210.
+#     The trailing slots are zero and are not read as extra outlets.
+#   - Two valves: each valve is a whole zone (valve 1 = zone 1, valve 2 = zone 2), so a zone
+#     can use all six slots (Kohler's System Controller Homeowners Guide, "Double Valve
+#     Setups"). Untested on hardware.
+# The count per zone comes from the controller's own `hub-configuration`
+# (`topology.topology_from_hub_configuration`), passed in by every caller.
 
 
 def outlet_positions(outlets: list[bool]) -> list[int]:
@@ -56,9 +58,7 @@ def outlet_positions(outlets: list[bool]) -> list[int]:
     return [index for index, is_on in enumerate(outlets) if is_on]
 
 
-def outlet_flags(
-    outlet_state: list[int] | None, outlet_count: int = OUTLETS_PER_ZONE
-) -> list[bool]:
+def outlet_flags(outlet_state: list[int] | None, outlet_count: int) -> list[bool]:
     """Convert one zone's padded outlet array into that zone's real outlet flags.
 
     ``outlet_count`` is how many outlets that zone's valve actually has; the remaining

@@ -56,6 +56,7 @@ from .warmup import journal_event, restore_target, should_restore_warmup
 from .warmup_resume import Decision, Outcome, WarmupResume
 from .topology import (
     describe as describe_topology,
+    hub_zone_layout,
     topology_from_hub_configuration,
     topology_from_valve_settings,
 )
@@ -125,6 +126,7 @@ __all__ = [
     "VALVE_MODELS",
     "ValveModel",
     "describe_topology",
+    "hub_zone_layout",
     "get_valve_model",
     "model_for_topology",
     "topology_from_hub_configuration",

@@ -86,20 +86,20 @@ vocabulary, and the two now disagree:
 
 | | What `valve1`, `valve2`… count |
 |---|---|
-| **GCS** (`primaryValve1`, `secondaryValve1`…, `valveSettings[]`) | **Zones** — 8 slots = up to 4 physical units |
+| **GCS** (`primaryValve1`, `secondaryValve1`…, `valveSettings[]`) | **Zones** — 8 slots, of which the first two carry the valve on a one-valve system |
 | **HUB** (`parts.valve1`, `parts.valve2`) | **Physical valve units** |
 
 So they line up like this:
 
 ```text
 HUB valve1  =  GCS valve1 + valve2   =  primaryValve1   + secondaryValve1
-HUB valve2  =  GCS valve3 + valve4   =  secondaryValve2 + secondaryValve3
 ```
 
-The integration decodes `secondaryValve2` and `secondaryValve3` as zones 3 and 4, read-only: an
-all-zero word means no second body, and the first non-zero word makes the zone sensors appear.
-Nothing writes to the second body, and showers keep running as favourites, so only the first
-body decides `Status`.
+The controller has only two zones, zone 1 and zone 2, each with up to six outlet slots. With
+one valve, the valve is split half and half between the two zones. With two valves each valve
+is a whole zone: the first valve is zone 1 and the second is zone 2. What `secondaryValve2` to
+`secondaryValve7` hold on a two-valve system is not known, because no capture of one exists.
+The integration ignores them.
 
 #### Consequence: `parts.valve2: NotConnected` is correct, not a bug
 
@@ -423,11 +423,12 @@ changes what the controller will permit.
 ### The HUB reports outlets per zone, padded to six slots
 
 The MQTT `SHOWER_VALVE_STS` message (and the REST `hub-state`) reports each zone's outlets
-as a **6-slot array**, e.g. `[1,0,0,0,0,0]` meaning *that zone's* outlet 1 is on. A zone
-maps to a valve: **zone1 is valve1, zone2 is valve2**.
+as a **6-slot array**, e.g. `[1,0,0,0,0,0]` meaning *that zone's* outlet 1 is on. The
+controller has two zones, **zone1** and **zone2**; which outlets each holds depends on
+whether there is one valve or two, below.
 
 Every array is padded to six slots regardless of the hardware. Only the leading slots
-belonging to that zone's valve carry meaning:
+belonging to that zone carry meaning. With one valve:
 
 | Model | Meaningful slots per zone |
 |---|---|
@@ -436,8 +437,18 @@ belonging to that zone's valve carry meaning:
 | K-28211 | zone1: first **2**, zone2: first **2** |
 | K-28212 | zone1: first **3**, zone2: first **3** |
 
-The trailing slots are always zero and must be **ignored, not read as extra outlets** —
-otherwise a 2-outlet valve appears to have six.
+With one valve the trailing slots are always zero and must be **ignored, not read as extra
+outlets** — otherwise a 2-outlet valve appears to have six.
+
+With two valves each valve is a whole zone, so a zone can use all six slots, and the valve's
+ports 1 to 6 are that zone's outlets 1 to 6. Adding a second valve therefore moves the first
+valve's ports 4 to 6 from zone 2 into zone 1 outlets 4 to 6, and `zone2` outlet 1 becomes the
+second valve's port 1.
+
+The integration takes each zone's outlet count as the larger of two numbers: the hub's
+`configuredoutlets` for that zone, and the highest outlet slot that has a type set
+(`outletone` to `outletsix`), at most six. The layout is read once, when the integration sets
+up, so after a valve is added the integration has to be reloaded.
 
 Combining the two zones into a single Home Assistant numbering is what produces the global
 outlet list: zone1's outlets first, then zone2's. So on a K-28211, `zone2 = [1,0,0,0,0,0]`

@@ -1501,11 +1501,9 @@ decoded fully in [`valve_hex.md`](valve_hex.md). For the example above: byte 0 `
 valve 1 with the temperature high bit, temp `79` → 37.7 °C ≈ 100 °F, flow `C8` = 100%,
 mask `01` = outlet 1 open.
 
-`secondaryValve2` … `secondaryValve7` are `00000000` on this system. Since the second-valve-body
-build the integration decodes `secondaryValve2` and `secondaryValve3` as zones 3 and 4 of a
-second physical body, read-only: an all-zero word means "not fitted" and anything else is
-decoded like `primaryValve1`. No capture of a fitted second body exists yet; see
-[`architecture.md`](../architecture.md).
+`secondaryValve2` … `secondaryValve7` are `00000000` on this system. What they hold on a
+system with two valves is not known, because no capture of one exists, and the integration
+ignores them; see [`architecture.md`](../architecture.md).
 
 > **On a two-valve system, send a real word for BOTH valves every time.** `00000000` means
 > "no valve addressed" and appears to make the device discard the *entire* command — a

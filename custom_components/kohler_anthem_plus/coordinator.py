@@ -36,7 +36,6 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
-from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
@@ -71,6 +70,7 @@ from .anthem_plus import (
     describe_topology,
     get_valve_model,
     model_for_topology,
+    hub_zone_layout,
     topology_from_hub_configuration,
     topology_from_valve_settings,
     unit_to_celsius,
@@ -132,13 +132,11 @@ from .const import (
     CONF_OUTLET_RUN_TIMES,
     CONF_REFRESH_TOKEN,
     CONF_RESTART_ON_RUNTIME_CUTOFF,
-    CONF_SECOND_BODY,
     CONF_TEMPERATURE_UNIT,
     CONF_TENANT_ID,
     CONF_VALVES,
     CONF_VALVE_MODEL,
     CONF_ZONE_OUTLETS,
-    SIGNAL_SECOND_BODY,
     WARMUP_CONTEXT_AFTER_SECONDS,
     WARMUP_CONTEXT_BEFORE_SECONDS,
     WARMUP_CONTEXT_MAX_MESSAGES,
@@ -352,6 +350,9 @@ class Controller:
         # incomplete first response cannot pin the entry's layout on this controller
         # (Copilot's review of #3, 2026-09-10).
         self.topology_checked = False
+        #: What the last `hub-configuration` read said about each zone (counts, typed slots,
+        #: valve body firmware), for diagnostics. None until a read succeeds.
+        self.zone_layout: dict[str, dict[str, Any]] | None = None
         #: This controller's favourites — seeded over REST, then replaced wholesale by every
         #: `FAVORITES_SNAPSHOT`. Ids are reassigned on delete, so always resolve by name.
         self.favorites: list[dict[str, Any]] = []
@@ -676,26 +677,6 @@ class Valve:
             self.entry, options={**self.entry.options, CONF_VALVES: valves}
         )
 
-    @property
-    def second_body(self) -> bool:
-        """True once this valve has reported a second valve body (zones 3 and 4)."""
-        return bool(self.option(CONF_SECOND_BODY, False))
-
-    def note_second_body(self) -> None:
-        """Remember a second valve body the first time the valve reports one.
-
-        Written once per valve and never cleared by code: entities that exist keep
-        existing, and a body that is later unplugged simply reads None. The platforms add
-        the read-only zone 3 and 4 entities on the signal.
-        """
-        if self.gcs_state.has_second_body and not self.second_body:  # BODY:flag-once
-            self.set_option(CONF_SECOND_BODY, True)
-            async_dispatcher_send(
-                self.hass,
-                SIGNAL_SECOND_BODY.format(entry_id=self.entry.entry_id),
-                self.device_id,
-            )
-
     # ------------------------------------------------------------------ #
     # Lifecycle, driven by the coordinator
     # ------------------------------------------------------------------ #
@@ -720,7 +701,6 @@ class Valve:
         was_warmup = self.gcs_state.warmup_mode
         self.gcs_state.reported_zones = set()
         changed = self.gcs_state.apply_envelope(envelope)
-        self.note_second_body()
         if self.gcs_state.reported_zones:
             self.note_valve_report(self.gcs_state.reported_zones)
         if envelope.code == MSG_GCS_PRESET_STATUS:
@@ -3642,6 +3622,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     config = await self.client.async_get_hub_configuration(device_id)
                     controller.cloud_watch.note_configuration(config)
                     configuration = config.get("configuration") or {}
+                    controller.zone_layout = hub_zone_layout(configuration)
                     if not controller.capabilities.known:
                         controller.capabilities = HubCapabilities.from_configuration(
                             configuration

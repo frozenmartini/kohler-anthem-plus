@@ -9,8 +9,10 @@ Getting this wrong is not cosmetic. On a 4-outlet system, outlet 3 is the *first
 valve 2 — but on a 6-outlet system, outlet 3 is the *third* outlet of valve 1. Code that
 assumes "valve1 carries outlets 1-3" silently commands the wrong outlet on a K-28211.
 
-Each valve exposes three outlet bits in its command word regardless of how many are
-physically installed; a model simply uses fewer of them.
+On the Anthem Valve, each zone exposes three outlet bits in its command word regardless of
+how many are physically installed; a model simply uses fewer of them. The Anthem Plus
+controller reports six slots per zone, and with two valves a zone can use all six (each
+valve is a whole zone), so a controller's model can have up to six outlets per zone.
 """
 
 from __future__ import annotations
