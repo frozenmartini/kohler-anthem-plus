@@ -99,6 +99,12 @@ class KohlerControllerEntity(CoordinatorEntity[KohlerAnthemPlusCoordinator]):
             model=CONTROLLER_MODEL,
             serial_number=controller.device.serial_number,
         )
+        # The valve model(s) on this controller, e.g. "K-28212" or "K-28212 + K-28210",
+        # from its configuration. Set only when the setup seed's read succeeds: a read that
+        # fails there and succeeds on a later seed shows the line from the next reload. An
+        # Anthem Plus-only account has no valve card, so this is where they show.
+        if controller.valve_models:
+            self._attr_device_info["hw_version"] = " + ".join(controller.valve_models)
 
     @property
     def _state(self):

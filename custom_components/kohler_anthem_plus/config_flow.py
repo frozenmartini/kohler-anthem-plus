@@ -58,6 +58,8 @@ from .anthem_plus import (
     model_for_topology,
     topology_from_hub_configuration,
     topology_from_valve_settings,
+    valve_setup_from_hub_configuration,
+    ValveSetup,
 )
 from .anthem_plus.models import (
     DEFAULT_VALVE_MODEL,
@@ -161,6 +163,9 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         self._kohler_summary: str = ""
         self._kohler_reauth: bool = False
         self._kohler_topology: tuple[int, int] | None = None
+        #: The controller's valves, when its configuration says (one or two, and each
+        #: valve's model). Set, setup asks no valve model, whatever the split.
+        self._kohler_valve_setup: ValveSetup | None = None
         self._board_init()
 
     # ------------------------------------------------------------------ #
@@ -223,8 +228,11 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
 
         The valve is preferred: ``gcsadvancestate`` is its own account of its hardware and
         needs no controller. A HUB-only account has no valve id to query, so it falls back
-        to a controller's zone configuration — the first of them that answers.
+        to a controller's zone configuration — the first of them that answers. There,
+        `parts` and the zone counts also say one valve or two and each valve's model
+        (`valve_setup_from_hub_configuration`); that is kept in `_kohler_valve_setup`.
         """
+        self._kohler_valve_setup = None
         # The first valve that answers. As with the controllers below, this only decides
         # the entry's model; at setup each valve reads its own layout from the same
         # endpoint, so a second valve of a different model is not held to this answer.
@@ -249,9 +257,18 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         for controller in customer.hub_devices:
             try:
                 config = await client.async_get_hub_configuration(controller.device_id)
-                detected = topology_from_hub_configuration(
-                    config.get("configuration") or {}
-                )
+                configuration = config.get("configuration") or {}
+                setup = valve_setup_from_hub_configuration(configuration)
+                if setup is not None:
+                    _LOGGER.debug(
+                        "Valve setup from controller %s: %s, zones %s",
+                        controller.device_id,
+                        " + ".join(setup.valves),
+                        setup.zones,
+                    )
+                    self._kohler_valve_setup = setup
+                    return setup.zones
+                detected = topology_from_hub_configuration(configuration)
                 if detected:
                     _LOGGER.debug(
                         "Topology from controller %s: %s", controller.device_id, detected
@@ -274,37 +291,22 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         if user_input is not None:
-            data = {k: v for k, v in self._kohler_data.items() if k != "has_device"}
-            data[CONF_VALVE_MODEL] = user_input[CONF_VALVE_MODEL]
             chosen = get_valve_model(user_input[CONF_VALVE_MODEL])
-            data[CONF_ZONE_OUTLETS] = [
-                chosen.outlets_valve1,
-                chosen.outlets_valve2,
-            ]
-
-            if self._kohler_reauth:
-                entry_id = self.context.get("entry_id")
-                entry = (
-                    self.hass.config_entries.async_get_entry(entry_id)
-                    if entry_id
-                    else None
-                )
-                if entry is not None:
-                    self.hass.config_entries.async_update_entry(
-                        entry, data={**entry.data, **data}
-                    )
-                    # The explicit reload is required, not belt-and-braces. Reauth usually
-                    # changes nothing but the refresh token, and `_async_update_listener`
-                    # deliberately ignores that key — so leaving the reload to the listener
-                    # would leave `KohlerAuth` holding the dead token that caused the reauth
-                    # in the first place. Where other fields changed too, the listener may
-                    # also fire and reload a second time; harmless, and reauth is rare.
-                    await self.hass.config_entries.async_reload(entry.entry_id)
-                return self.async_abort(reason="reauth_successful")
-
-            return self.async_create_entry(
-                title=f"Kohler Anthem Plus ({data[CONF_USERNAME]})", data=data
+            return await self._async_save(
+                chosen.sku, (chosen.outlets_valve1, chosen.outlets_valve2)
             )
+
+        # The controller said which valves it has: skip the question, and save the split
+        # it reported. A two-valve split (6 + 3, 6 + 6) matches no catalogue model, so
+        # valve 1's model names the entry while the split is the controller's.
+        setup = self._kohler_valve_setup
+        if setup is not None:
+            _LOGGER.info(
+                "Detected %s — %s; no valve model needed",
+                " + ".join(setup.valves),
+                describe_topology(setup.zones),
+            )
+            return await self._async_save(setup.valves[0], setup.zones)
 
         # Detection succeeded and matches a catalogue model: skip the question entirely.
         detected = self._kohler_topology
@@ -322,6 +324,37 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
             step_id="valve",
             data_schema=_valve_schema(),
             description_placeholders={"summary": self._kohler_summary},
+        )
+
+    async def _async_save(
+        self, valve_model: str, zones: tuple[int, int]
+    ) -> ConfigFlowResult:
+        """Create the entry, or on reauth update it, with a valve model and its split."""
+        data = {k: v for k, v in self._kohler_data.items() if k != "has_device"}
+        data[CONF_VALVE_MODEL] = valve_model
+        data[CONF_ZONE_OUTLETS] = [int(zones[0]), int(zones[1])]
+        if self._kohler_reauth:
+            entry_id = self.context.get("entry_id")
+            entry = (
+                self.hass.config_entries.async_get_entry(entry_id)
+                if entry_id
+                else None
+            )
+            if entry is not None:
+                self.hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, **data}
+                )
+                # The explicit reload is required, not belt-and-braces. Reauth usually
+                # changes nothing but the refresh token, and `_async_update_listener`
+                # deliberately ignores that key — so leaving the reload to the listener
+                # would leave `KohlerAuth` holding the dead token that caused the reauth
+                # in the first place. Where other fields changed too, the listener may
+                # also fire and reload a second time; harmless, and reauth is rare.
+                await self.hass.config_entries.async_reload(entry.entry_id)
+            return self.async_abort(reason="reauth_successful")
+
+        return self.async_create_entry(
+            title=f"Kohler Anthem Plus ({data[CONF_USERNAME]})", data=data
         )
 
     # ------------------------------------------------------------------ #

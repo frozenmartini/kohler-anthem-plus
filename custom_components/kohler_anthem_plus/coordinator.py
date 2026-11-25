@@ -72,6 +72,7 @@ from .anthem_plus import (
     model_for_topology,
     hub_zone_layout,
     topology_from_hub_configuration,
+    valve_setup_from_hub_configuration,
     topology_from_valve_settings,
     unit_to_celsius,
 )
@@ -353,6 +354,10 @@ class Controller:
         #: What the last `hub-configuration` read said about each zone (counts, typed slots,
         #: valve body firmware), for diagnostics. None until a read succeeds.
         self.zone_layout: dict[str, dict[str, Any]] | None = None
+        #: The model of each valve on this controller, valve 1 first, from its
+        #: `hub-configuration` (`valve_setup_from_hub_configuration`). Empty when the
+        #: configuration does not say; shown on the device card as its Hardware line.
+        self.valve_models: tuple[str, ...] = ()
         #: This controller's favourites — seeded over REST, then replaced wholesale by every
         #: `FAVORITES_SNAPSHOT`. Ids are reassigned on delete, so always resolve by name.
         self.favorites: list[dict[str, Any]] = []
@@ -3163,11 +3168,17 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if valves:
             self._migrate_valve_settings(valves[0].device_id)
         names = valve_names(valves)
+        # A valve body has at most three outlets per zone. The entry's split can be a
+        # two-valve controller's (6 + 3) when setup read no valve, so a valve then starts
+        # from the entry's catalogue model (valve 1's) until its own settings say.
+        valve_model = self.model
+        if max(valve_model.outlets_valve1, valve_model.outlets_valve2) > 3:
+            valve_model = get_valve_model(self.entry.data[CONF_VALVE_MODEL])
         self.valves = [
             Valve(
                 self,
                 device,
-                self.model,
+                valve_model,
                 names[device.device_id],
                 tag=device.device_id if len(valves) > 1 else None,
             )
@@ -3697,8 +3708,17 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         so a response with no layout in it is retried on the next seed rather than pinning
         the entry's model for the life of the entry (Copilot's review of #3, 2026-09-10).
         A plumber's visit still needs a reload — the entity set is built once.
+
+        `parts` and the zone counts first say one valve or two and each valve's model
+        (`valve_setup_from_hub_configuration`); that split and `controller.valve_models`
+        come from it. When they do not, the zones alone decide, as before.
         """
-        detected = topology_from_hub_configuration(configuration)
+        setup = valve_setup_from_hub_configuration(configuration)
+        if setup is not None:
+            controller.valve_models = setup.valves
+            detected: tuple[int, int] | None = setup.zones
+        else:
+            detected = topology_from_hub_configuration(configuration)
         if not detected:
             return False
         model = model_for_topology(*detected)

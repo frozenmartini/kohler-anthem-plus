@@ -98,9 +98,10 @@ restores the strong property the 2026-08-17 change gave up — a deliberate stop
 undone, whoever issued it — and costs nothing as long as the durations agree.
 
 ⚠️ **If they do not agree**, the controller can fire alone with `0x00` and the shower will not
-come back. That is the safe failure direction (water off, not water on), and it is logged at
-WARNING naming the likely cause, plus journalled with its own verdict so it is visible in
-analysis. Do not re-fix it by accepting `0x00` again; fix the configuration.
+come back. That is the safe failure direction (water off, not water on), and it is journalled
+with its own verdict so it is visible in analysis. (A WARNING that guessed the controller's
+setting from a whole-minute duration was removed 2026-11-24: it fired on showers stopped by
+hand.) Do not re-fix it by accepting `0x00` again; fix the configuration.
 
 ⚠️ **Known accepted risk, unchanged:** pressing off on the **first-generation touchscreen**
 writes `0x40` on **both zones** (case study 4), which is byte-identical to a preset-driven
@@ -226,57 +227,6 @@ class _NullJournal:
 # ⚠️ Tightening fails in the SAFE direction — a missed cutoff leaves the water off. Loosening
 # does not. Do not raise this without measurements from hardware that needs it.
 CUTOFF_TOLERANCE_SECONDS = 2.0
-
-# ---------------------------------------------------------------------------
-# DIAGNOSIS ONLY — naming the Anthem Plus controller's ceiling in the log
-# ---------------------------------------------------------------------------
-# ⚠️ Used **exclusively to write a clearer WARNING**. Never a source of limits to fire on, and
-# it cannot become one: it is read only inside the branch that has already decided no announced
-# limit matched, and that branch always declines. `test_no_limit_guessing.py` and
-# `test_controller_limit_hint.py` assert the property from both sides.
-#
-# Why this is not the removed `MissedCutoffWatcher` in disguise: that inferred a *valve* limit
-# from repeated durations and offered to promote it into the firing set. This holds no state,
-# looks at one duration, and promotes nothing.
-#
-# **The rule: a whole number of MINUTES, overshot by a fraction of a second.**
-#
-# `maxshowerduration` is stored in **minutes** (`docs/hub/local_api.md` §3a), so the
-# controller's ceiling always lands on a minute boundary whatever it is set to. And the
-# controller always fires **late, never early** — every measurement, across every setting:
-#
-#     900 s setting   +0.30 .. +1.25 s   thirteen cutoffs, case studies 2, 3, 7
-#     300 s setting   +0.57, +0.78 s     2026-08-19
-#     180 s setting   +0.46, +0.64 s     2026-08-19
-#
-# The valve, by contrast, fires **early** (-0.08 to -0.23 s), so a late-only window separates
-# the two devices cleanly. It also excludes the 1800 s preset timer, which fires early at
-# 1799.9 s.
-#
-# ⚠️ **Superseded 2026-08-20: the four-value dropdown is NOT the candidate set.** This started
-# life as a fixed `(900, 1800, 2700, 3600)` because the vendor UI only offers 15/30/45/60 min.
-# The local API accepts **anything** — 3, 5, 75 and 120 minutes were all written and enforced
-# on firmware 2.88 (`docs/hub/local_api.md` §3b) — so enumerating the UI's values would miss
-# every custom setting, including the 3- and 5-minute cutoffs measured above.
-#
-# Measured against the clean corpus: **15 of 15** journalled controller cutoffs match, with
-# **one** false positive in 62 stops (a 420.86 s stop, 0.86 s past 7 minutes). A false positive
-# costs a log line and nothing else.
-CONTROLLER_LATE_WINDOW = (0.2, 2.0)
-
-
-def suspected_controller_limit(duration: float) -> int | None:
-    """The controller Max Shower Duration this `0x00` stop looks like, in seconds, or None.
-
-    Diagnosis only — see the note above. Nothing acts on the result.
-    """
-    minutes = round(duration / 60)
-    if minutes < 1:
-        return None
-    early, late = CONTROLLER_LATE_WINDOW
-    limit = minutes * 60
-    return limit if early <= duration - limit <= late else None
-
 
 # A close is ignored if the integration itself **closed that zone** within this window.
 # Without it, stopping the shower from Home Assistant at the limit would be read as the timer
@@ -844,45 +794,13 @@ class ZoneCutoffDetector:
                 None,
             )
             if match is None:
-                # Nothing announced matches. Before writing this off as an ordinary stop,
-                # check whether it looks like the *other* product's ceiling — the one this
-                # feature cannot act on and which, until 2026-08-19, ended showers with no
-                # explanation anywhere in the log. See `docs/case_studies/conclusions.md` B4.
-                suspected = (
-                    None if is_paused else suspected_controller_limit(duration)
-                )
-                # WARNING only when the controller PREEMPTED the valve — suspected below
-                # every valve limit means the hub's Max Shower Duration is set lower than
-                # the valve's, Endless Shower is silently defeated, and a fix exists on the
-                # side this integration can actually write (the valve's `maximumRunTime`).
-                # The other direction — a minute-boundary stop past the valve's limit, the
-                # controller sweeping a restored session — is journalled below but not
-                # warned: nothing HA-side can change the hub's number, so a warning would
-                # only advise the impossible. Owner's decision 2026-08-22; the unconditional
-                # "match the durations" nags at startup and toggle time went with it.
-                if suspected is not None and suspected < min(candidates):
-                    _LOGGER.warning(
-                        "Zone %s STOPPED (0x00) after %.1f s. That matches no limit the "
-                        "Anthem valve announced, but it is %.2f s past %d minutes — a whole "
-                        "number of minutes, which is the shape of the Anthem Plus "
-                        "controller's Max Shower Duration (settable to any minute value), "
-                        "and the controller ends a shower exactly like this, a fraction of "
-                        "a second late. Endless Shower cannot restart it: only the valve's "
-                        "cutoff carries the pause flag. Set the controller's Max Shower "
-                        "Duration to the same value as the valve's (%s) so the valve cuts "
-                        "first",
-                        zone,
-                        duration,
-                        duration - suspected,
-                        suspected // 60,
-                        ", ".join(f"{c} s" for c in candidates),
-                    )
+                # Nothing announced matches: an ordinary stop. The guess that named the Anthem
+                # Plus controller's Max Shower Duration from a whole-minute duration was removed
+                # on the owner's word (2026-11-24): it warned on showers stopped by hand.
                 stop(
                     "duration is not within %.0fs of any limit"
                     % CUTOFF_TOLERANCE_SECONDS,
                     off_by=min(abs(duration - limit) for limit in candidates),
-                    **({"controller_limit_suspected": suspected}
-                       if suspected is not None else {}),
                 )
                 continue
             if not is_paused:

@@ -102,6 +102,12 @@ VALVE_MODELS: dict[str, ValveModel] = {
 
 DEFAULT_VALVE_MODEL = "K-28212"
 
+# One valve body's model from its total outlets. On a two-valve controller each zone is a
+# whole valve, so a zone's `configuredoutlets` names that valve's model this way.
+SKU_BY_OUTLETS: dict[int, str] = {
+    model.total_outlets: sku for sku, model in VALVE_MODELS.items()
+}
+
 
 def model_for_topology(outlets_valve1: int, outlets_valve2: int) -> ValveModel:
     """Build a model from a detected outlet split, naming it if it matches a known SKU.

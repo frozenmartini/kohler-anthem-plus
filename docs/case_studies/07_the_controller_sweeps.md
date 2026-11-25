@@ -377,6 +377,10 @@ durations already agree** — the one case where it is not needed.
 
 ### 8a. ✅ Fixed the same day — but never yet exercised on hardware
 
+> **Removed 2026-11-24.** The warning below was taken out: on its first live firing it named a
+> 42-minute controller limit for a shower someone had stopped by hand. A stop that matches no
+> valve limit is now journalled without a warning.
+
 **Corrected 2026-08-20; §12 item 3 and session 11 §4b both still said "not fixed".** The silent
 branch stopped being silent in `1f19b33`, rebuilt in `4aa2fc5`: `match is None` now calls
 `suspected_controller_limit(duration)` and, when that returns a limit, logs a WARNING naming the

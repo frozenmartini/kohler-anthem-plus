@@ -117,6 +117,8 @@ that would hide half the outlets.
 
 For topology, use **`zoneone.configuredoutlets + zonetwo.configuredoutlets`**, which
 describes the zones of the first unit and is what a 6-outlet system actually has.
+`parts` is read for one thing only: whether there is one valve body or two (`valve1`,
+`valve2`), which decides how the zone counts name each valve's model (see "The HUB reports outlets per zone" below).
 
 > This integration follows the **GCS** field names internally, because they are what the
 > wire format uses (`primaryValve1` / `secondaryValve1`), but presents **zones** to the user.
@@ -445,10 +447,29 @@ ports 1 to 6 are that zone's outlets 1 to 6. Adding a second valve therefore mov
 valve's ports 4 to 6 from zone 2 into zone 1 outlets 4 to 6, and `zone2` outlet 1 becomes the
 second valve's port 1.
 
-The integration takes each zone's outlet count as the larger of two numbers: the hub's
-`configuredoutlets` for that zone, and the highest outlet slot that has a type set
-(`outletone` to `outletsix`), at most six. The layout is read once, when the integration sets
-up, so after a valve is added the integration has to be reloaded.
+At setup the integration reads the hub's `hub-configuration` and works out the valve model or
+models from it. A valve on the account (its own `gcsadvancestate`) is still read first; the
+controller is used when no valve answers.
+
+- **`parts.valve2` Connected: two valves.** Each zone is a whole valve and its
+  `configuredoutlets` is that valve's total outlets: 2 is K-28209, 3 is K-28210, 4 is K-28211,
+  6 is K-28212. The two valves may be different models.
+- **Otherwise one valve (`parts.valve1` Connected).** A zone 2 count of 1 to 3 means a two-zone
+  valve: 2+2 is K-28211, 3+3 is K-28212. A zone 2 count of 0 or none means a one-zone valve:
+  zone 1 count 2 is K-28209, 3 is K-28210, and zone 2 is empty. A zone 2 count above 3 fits no
+  single valve and gives no answer.
+- The valve firmware (`about`) is not used to decide.
+
+This follows Kohler's product line; no two-valve capture exists. If that gives no answer
+(parts missing, `valve1` not Connected, or a count no real valve has), the integration falls
+back to the older reading: each zone's outlet count is the larger of the hub's
+`configuredoutlets` for that zone and the highest outlet slot that has a type set
+(`outletone` to `outletsix`), at most six. If that also fails, setup asks for the valve model,
+and a failed cloud read behaves as before. The result is shown as the controller device's
+hardware version (`K-28212`, or `K-28212 + K-28210`) and as `valve_models` in diagnostics.
+
+The layout is read once, when the integration sets up, so after a valve is added the
+integration has to be reloaded.
 
 Combining the two zones into a single Home Assistant numbering is what produces the global
 outlet list: zone1's outlets first, then zone2's. So on a K-28211, `zone2 = [1,0,0,0,0,0]`
@@ -456,6 +477,7 @@ is **Outlet 3**, not Outlet 1 and not Outlet 4.
 
 Because the HUB's zone arrays need this same split, **the valve model must be known even on
 a HUB-only account** — it cannot be skipped just because there is no GCS device to command.
+On such an account it comes from the controller's configuration, as above.
 
 ## Touchscreen interfaces decide what reaches the Konnect app
 

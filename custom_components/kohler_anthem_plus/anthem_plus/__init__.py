@@ -59,6 +59,8 @@ from .topology import (
     hub_zone_layout,
     topology_from_hub_configuration,
     topology_from_valve_settings,
+    valve_setup_from_hub_configuration,
+    ValveSetup,
 )
 from .models import (
     DEFAULT_VALVE_MODEL,
@@ -131,6 +133,8 @@ __all__ = [
     "model_for_topology",
     "topology_from_hub_configuration",
     "topology_from_valve_settings",
+    "valve_setup_from_hub_configuration",
+    "ValveSetup",
     "resolve_outlet_source",
     "InvalidCredentials",
     "KohlerAuth",

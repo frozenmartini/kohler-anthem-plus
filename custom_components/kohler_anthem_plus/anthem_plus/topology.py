@@ -20,6 +20,9 @@ keep a manual fallback.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
+
+from .models import SKU_BY_OUTLETS, VALVE_MODELS
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -114,6 +117,76 @@ def topology_from_hub_configuration(configuration: dict) -> tuple[int, int] | No
         return None
     return first, second
 
+
+
+@dataclass(frozen=True)
+class ValveSetup:
+    """The valves on one Anthem Plus system controller, read from its configuration.
+
+    ``valves`` holds each valve body's SKU, valve 1 first; ``zones`` is the controller's
+    ``(zone1, zone2)`` outlet split.
+    """
+
+    valves: tuple[str, ...]
+    zones: tuple[int, int]
+
+    @property
+    def two_valves(self) -> bool:
+        return len(self.valves) == 2
+
+
+def _connected(parts: dict, key: str) -> bool:
+    return str(parts.get(key) or "").strip().lower() == "connected"
+
+
+def _configured(config: dict, zone_key: str) -> int:
+    zone = config.get(zone_key)
+    return _as_int(zone.get("configuredoutlets")) if isinstance(zone, dict) else 0
+
+
+def valve_setup_from_hub_configuration(configuration: dict) -> ValveSetup | None:
+    """Work out one valve or two, and each valve's model, from ``hub-configuration``.
+
+    The rule, from the owner's hardware and Kohler's product line:
+
+    - ``parts.valve2`` Connected: **two valves**. Each zone is a whole valve, so each
+      zone's ``configuredoutlets`` is that valve's total: 2 K-28209, 3 K-28210,
+      4 K-28211, 6 K-28212. The two can be different models.
+    - Otherwise **one valve** (``parts.valve1`` Connected). A zone 2 count of 1–3 means
+      a two-zone valve: 2 + 2 is K-28211, 3 + 3 is K-28212. Zone 2 missing, null or
+      ``"0"`` means a one-zone valve: zone 1 at 2 is K-28209, 3 is K-28210, and zone 2
+      has no outlets. A zone 2 count above 3 fits no single valve.
+
+    ``about`` (valve firmware) is not used. Returns ``None`` when ``parts`` is missing,
+    ``valve1`` is not Connected, or a count fits no real valve; callers then fall back to
+    :func:`topology_from_hub_configuration`.
+    """
+    config = configuration if isinstance(configuration, dict) else {}
+    parts = config.get("parts")
+    if not isinstance(parts, dict) or not _connected(parts, "valve1"):
+        return None
+    first = _configured(config, "zoneone")
+    second = _configured(config, "zonetwo")
+
+    if _connected(parts, "valve2"):
+        valve1, valve2 = SKU_BY_OUTLETS.get(first), SKU_BY_OUTLETS.get(second)
+        if valve1 is None or valve2 is None:
+            return None
+        return ValveSetup(valves=(valve1, valve2), zones=(first, second))
+
+    if second > 3:
+        # One valve body has at most three outlets per zone; a bigger zone 2 without
+        # `valve2` is a payload no real valve sends. No answer, rather than a one-zone
+        # model that would drop zone 2's outlets.
+        return None
+    if 1 <= second <= 3:
+        zones = (first, second)
+    else:
+        zones = (first, 0)
+    for sku, model in VALVE_MODELS.items():
+        if (model.outlets_valve1, model.outlets_valve2) == zones:
+            return ValveSetup(valves=(sku,), zones=zones)
+    return None
 
 def hub_zone_layout(configuration: dict) -> dict[str, dict[str, object]]:
     """What a ``hub-configuration`` says about each zone, for diagnostics.

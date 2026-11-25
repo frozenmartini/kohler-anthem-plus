@@ -166,6 +166,9 @@ def _controller_report(controller: Controller) -> dict[str, Any]:
         # What `hub-configuration` said per zone: shows how the layout above was chosen, and
         # what a two-valve system reports (no capture of one exists yet).
         "zone_layout": controller.zone_layout,
+        # One valve or two and each one's model, from `parts` and the zone counts; empty
+        # when the configuration did not say (the layout above then came from the zones).
+        "valve_models": list(controller.valve_models),
         "zones": {
             str(zone): {
                 "status": getattr(z, "status", None),

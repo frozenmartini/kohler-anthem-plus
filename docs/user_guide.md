@@ -216,6 +216,12 @@ zone 1 is set on the controller's own screen ("Swap Valves 1 and 2").
   valve is added, the first valve's ports 4 to 6 become `Zone 1 Outlet 4` to `Zone 1 Outlet 6`,
   and `Zone 2 Outlet 1` is the second valve's port 1. Automations that use the old names need a
   look.
+* **The valve models are detected.** With two valves, the controller's cloud configuration tells
+  the integration how many outlets each valve has, and the setup does not ask for a model. The
+  two valves can be different models. This follows Kohler's product line.
+* The Anthem+ controller's device shows the valve model or models as its hardware version, for
+  example `K-28212`, or `K-28212 + K-28210` for two valves. It is left blank when the model is
+  not known.
 
 This has not been tried on a house with two valves. If you have one, attach the diagnostics
 (see [Diagnostics](#diagnostics)) to an issue and say what you see.
@@ -1115,8 +1121,9 @@ remain exactly `kohler_anthem_plus`.
 
 1. **Sign in** with your Konnect username and password. Credentials are exchanged for a token;
    the password is not stored.
-2. **Confirm your valve model.** The integration detects the outlet split from your account
-   and pre-selects the matching model, so this is usually one click.
+2. **Confirm your valve model** (only when needed). The integration works out the valve model
+   from your account, including an Anthem+ controller with one or two valves, and then skips
+   this question. It asks only when it cannot tell, with K-28212 pre-selected.
 
 Temperature and water units are read from your Konnect account, not chosen here — set them in
 the Konnect app and they follow.
@@ -1145,6 +1152,7 @@ reports only that board. The board's token is redacted in both.
 On an Anthem+ controller the report shows, for each zone, the outlet count the controller
 reports (`configuredoutlets`), `portsavailable`, how many outlet slots have a type set, and the
 firmware of each zone's valve, so a two-valve house can be told apart from a one-valve one.
+It also lists `valve_models`, the valve model or models detected for each controller.
 If you're on hardware other than a K-28212,
 attaching that file to an issue is the single most useful thing you can send.
 
