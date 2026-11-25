@@ -17,7 +17,7 @@ See NOTICE.md for permitted uses.
 </p>
 
 <p align="center">
-  <a href="#install"><img src="https://img.shields.io/badge/HACS-custom-41BDF5" alt="HACS: custom repository"></a>
+  <a href="https://analytics.home-assistant.io/"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fanalytics.home-assistant.io%2Fcustom_integrations.json&amp;query=%24.kohler_anthem_plus.total&amp;label=installs&amp;logo=home-assistant&amp;color=41BDF5" alt="Installs"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2025.11%2B-41BDF5" alt="Home Assistant 2025.11 or later">
   <img src="https://img.shields.io/badge/source%20code-MIT-green" alt="Source code: MIT">
 </p>
@@ -29,7 +29,7 @@ See NOTICE.md for permitted uses.
 </center>
 
 
-<table cellpadding="6">
+<table align="center" cellpadding="6">
 <tr>
 <th width="50%"><h3>Anthem</h3><sub>THE VALVE CARD</sub></th>
 <th width="50%"><h3>Anthem Plus</h3><sub>THE CONTROLLER CARD</sub></th>
@@ -224,21 +224,19 @@ unreachable, nothing here can turn the shower on or off.
 
 <h3 id="install">Install</h3>
 
-<p>This integration is <b>not in HACS's default store.</b> Add it as a custom repository.</p>
+<b>Marketplace</b> (Home Assistant 2026.11 or newer)
+<p><a href="https://my.home-assistant.io/redirect/marketplace_repository/?owner=frozenmartini&amp;repository=kohler-anthem-plus&amp;category=integration"><img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Open this repository in the Marketplace on your Home Assistant"></a></p>
+<p>Select the button, or open <b>Settings → Marketplace</b> and search for
+<b>Kohler Anthem Plus</b>. Select <b>Install</b>, then restart Home Assistant. The button needs
+<a href="https://my.home-assistant.io/">My Home Assistant</a> set up in your browser.</p>
+<p>If it doesn't appear, open the ⋮ menu → <b>Custom repositories</b>, paste
+<code>https://github.com/frozenmartini/kohler-anthem-plus</code> and choose type
+<b>Integration</b>. Adding a repository asks you to connect GitHub first.</p>
 
-<b>Via HACS</b>
-<p><a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=frozenmartini&amp;repository=kohler-anthem-plus&amp;category=integration"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open this repository in HACS on your Home Assistant"></a></p>
-<p>That button opens this repository in HACS on your own instance, adds it as a custom repository
-and offers the download. It needs <a href="https://my.home-assistant.io/">My Home Assistant</a>
-set up in your browser. Otherwise, add it by hand:</p>
-<ol>
-<li>In HACS, open the ⋮ menu and choose <b>Custom repositories</b></li>
-<li>Add <code>frozenmartini/kohler-anthem-plus</code> (or the full GitHub URL), category
-<b>Integration</b></li>
-<li>Find <b>Kohler Anthem Plus</b> in HACS and install it</li>
-<li>Restart Home Assistant</li>
-</ol>
-<p>HACS installs from <b>releases</b>, not from the latest commit.</p>
+<b>HACS</b> (Home Assistant before 2026.11)
+<p>Open HACS, search for <b>Kohler Anthem Plus</b>, download it and restart Home Assistant. If it
+doesn't appear, add this repository in HACS under ⋮ → <b>Custom repositories</b>, type
+<b>Integration</b>.</p>
 
 <b>Manually</b>
 <p>Copy the repository's <code>custom_components/kohler_anthem_plus/</code> directory into the
