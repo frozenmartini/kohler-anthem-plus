@@ -333,14 +333,15 @@ and every other surface, with no warning to whoever is standing in the water.
 
 The integration never reads or writes `maxshowerduration`: it is cloud-only, this field is
 local-API-only, and using it would mean storing the hub's PIN — ruled out by the owner. So the
-cutoff detector is never fed the controller's number and recognises a controller cutoff by
-shape instead: a `0x00` stop landing 0.2–2.0 s past a whole minute. It **warns only when that
-stop preempted the valve's own limit** (the hub's number set lower than the valve's) — the
-direction where Endless Shower is silently defeated and where a fix exists on the side the
-integration can write. A minute-boundary stop *past* the valve's limit — the controller
-sweeping a restored session — is journalled, not warned: no HA-side action exists. The
-unconditional "set the durations to the same value" reminders at startup and toggle time were
-removed the same day. The equal-durations rule itself still stands
+cutoff detector is never fed the controller's number. A `0x00` stop that matches the valve's
+own limit but carries no pause flag is declined and logged at WARNING, naming unequal
+durations as the likely cause; any other stop is journalled without a warning.
+
+*History.* From 2026-08-20 the detector also guessed a controller cutoff by shape (a `0x00`
+stop landing 0.2–2.0 s past a whole minute) and warned with the guessed duration. That guess
+was removed on 2026-11-24: its first live firing named a 42-minute controller limit for a
+shower stopped by hand, while the controller was set to 60 minutes. The unconditional "set the
+durations to the same value" reminders at startup and toggle time were removed on 2026-08-22. The equal-durations rule itself still stands
 ([`../case_studies/conclusions.md`](../case_studies/conclusions.md) Part C) — what changed is
 only when the integration talks about it.
 
