@@ -316,13 +316,17 @@ def _clock(stamp: float, now: float) -> tuple[str, float | None]:
 def reachability_text(watch: Any, now: float) -> tuple[str | None, float | None]:
     """The "Valve Reachable Online" state, and the wall time it next changes by itself.
 
-    Owner's design, 2026-10-31. "Heard" is the valve's own message, or a check that found
-    it Connected with a complete record (`CloudConnectionWatch.heard_at`):
+    Owner's design, 2026-10-31. "Heard" is the valve's own message, or a check that brought
+    news: the first Connected answer with a complete record after a start or a Disconnected,
+    or one that fills a blank record (`CloudConnectionWatch.heard_at`). A routine 3-hour
+    check of a valve that stayed Connected does not count (owner, 2026-11-29):
 
     * heard within `REACHABILITY_FRESH_SECONDS`: `Connected`;
     * longer ago, still Connected: `Connected, last checked 5:51 AM` — a quiet valve is
       still reachable, so the first word stays;
-    * the cloud says Disconnected: `Disconnected, last heard 5:51 AM`;
+    * the cloud says Disconnected: `Disconnected, last heard 5:51 AM, last checked 9:12 AM`.
+      The second time is the last answer Kohler's cloud gave, so a valve being watched is
+      told apart from a stuck integration (owner, 2026-11-29). A failed read leaves it alone;
     * Connected over a blank record, nothing heard since: `Reconnected, waiting for
       shower` — the valve's next message fills the record (`Valve.note_blank_record`).
 
@@ -332,10 +336,15 @@ def reachability_text(watch: Any, now: float) -> tuple[str | None, float | None]
         return None, None
     heard = watch.heard_at
     if watch.connected is False:
-        if heard is None:
-            return "Disconnected", None
-        text, changes = _clock(heard, now)
-        return f"Disconnected, last heard {text}", changes
+        checked = getattr(watch, "checked_at", None)
+        parts, changes = [], []
+        for label, stamp in (("last heard", heard), ("last checked", checked)):
+            if stamp is not None:
+                text, change = _clock(stamp, now)
+                parts.append(f"{label} {text}")
+                if change is not None:
+                    changes.append(change)
+        return ", ".join(["Disconnected", *parts]), min(changes, default=None)
     if watch.blank_waiting:
         return "Reconnected, waiting for shower", None
     if heard is None or now < heard + REACHABILITY_FRESH_SECONDS:
@@ -352,13 +361,15 @@ class ValveReachableOnlineSensor(KohlerValveEntity, SensorEntity):
     through four hours in which no command could reach the valve. See `reachability_text`
     for the states; the `reachable` attribute keeps the plain true/false for automations.
 
-    Enabled and hidden by default; the coordinator owns recovery even if this entity is
-    disabled. API errors keep the last answer, with stale/error attributes.
+    Enabled and visible by default (owner, 2026-11-29): it is the one diagnostic a user should
+    see, and it is also the switch for the 3-hour check (`reachability_sensor_enabled`). Hidden
+    state is kept per registry row, so an install that already hid it keeps it hidden. The
+    coordinator owns recovery even if this entity is disabled. API errors keep the last answer, with stale/error attributes.
     """
 
     _attr_name = "Valve Reachable Online"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_entity_registry_visible_default = False
+    _attr_entity_registry_visible_default = True
     _attr_entity_registry_enabled_default = True
 
     def __init__(self, coordinator: KohlerAnthemPlusCoordinator, valve: Valve) -> None:

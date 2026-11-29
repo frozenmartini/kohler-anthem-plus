@@ -281,7 +281,7 @@ automation turned them on.
 | Entity | Device | What it does |
 |---|---|---|
 | `MQTT Connection` | both | Whether the push stream is connected — **our** link to Kohler |
-| `Valve Reachable Online` / `System Controller Reachable` | respective device | Device reachability, separate from account MQTT — see [connectivity behavior](#when-a-device-drops-off-the-cloud) |
+| `Valve Reachable Online` / `System Controller Reachable` | respective device | Device reachability, separate from account MQTT — see [connectivity behavior](#when-a-device-drops-off-the-cloud). `Valve Reachable Online` is enabled and visible by default |
 | `Valve Connected to System Controller` | controller | Physical valve-port link; disabled and hidden by default |
 | `Last Update` | both | Timestamp of the most recent message |
 | `Connection Last Checked` | both | Timestamp of the last cloud reachability check. The companion to `Reachable Online`, which tells you *what* the last answer was but not *how fresh* it is |
@@ -1318,22 +1318,32 @@ not prove the others are working.
 | Diagnostic | Default | Meaning |
 |---|---|---|
 | MQTT Connection (both devices) | Enabled, hidden | Our shared push subscription is connected |
-| Valve Reachable Online | Enabled, hidden | Text: whether the valve is reachable, and when it was last heard from — see below |
+| Valve Reachable Online | **Enabled, visible** | Text: whether the valve is reachable, and when it was last heard from or checked — see below |
 | System Controller Reachable | Enabled, hidden | Cloud/own MQTT, or a successful no-PIN local liveness check |
 | Connection Last Checked (both devices) | Enabled, hidden | When that device's reachability was last verified. A timestamp sensor, so `last_changed` is not needed to read it |
 | Valve Connected to System Controller | Disabled, hidden | The controller's physical valve-port link |
 | Valve 2 Connected to System Controller | Disabled, hidden | Created only after a second physical valve port has actually reported connected; retained thereafter |
 
-**Valve Reachable Online** reads one of these. "Heard from" means the valve's own message, or a
-cloud check that found it connected with its full state; when the valve is quiet, that check
-runs every three hours.
+#### Valve Reachable Online
+
+Kohler's cloud cannot tell this integration that the valve has dropped off the internet: every
+push message comes *from* the valve, so a disconnected valve just goes quiet, and a quiet valve
+looks the same as an idle one. So the integration asks. When the valve has sent nothing for
+three hours it makes **one cloud call** to Kohler and reads back whether the valve is connected.
+Every message the valve sends restarts the three-hour wait, so a valve in daily use is rarely
+asked at all. This sensor shows the answer.
+
+"Heard from" means the valve's own message. A routine three-hour check of a valve that stayed
+connected does **not** count as hearing from it, so the time keeps pointing at the last time the
+valve really spoke. A check counts only when it brings news: the first connected answer after a
+Disconnected or after a Home Assistant restart.
 
 | State | Meaning |
 |---|---|
 | `Connected` | Heard from within the last hour |
-| `Connected, last checked 5:51 AM` | Still reachable, last heard from at that time; the date is added when it was not today |
+| `Connected, last checked 5:51 AM` | Still connected, but quiet: the last message was at that time. The date is added when it was not today |
 | `Reconnected, waiting for shower` | Kohler's cloud has the valve connected but holds no state for it yet (see *A blank record* below). Commands work; the valve's reply to the next one fills the state in |
-| `Disconnected, last heard 5:51 AM` | Kohler's cloud cannot reach the valve. Power-cycle it |
+| `Disconnected, last heard 1:46 AM, last checked 5:12 AM` | Kohler's cloud cannot reach the valve. *Last heard* is the valve's last message; *last checked* is the last time Kohler's cloud answered "Disconnected", so you can see the integration is still looking. A failed call (Kohler itself unreachable) does not move it |
 
 Its `reachable` attribute is true or false (empty before the first answer), and `last_heard`
 gives the time in full. Before 2026-10-31 this was an on/off sensor. An existing install keeps
@@ -1341,10 +1351,33 @@ its entity id with `sensor.` in place of `binary_sensor.` (for example
 `sensor.anthem_valve_cloud_connection`), along with its area, name and hidden setting; an
 automation that checked it for `on` or `off` needs the `reachable` attribute instead.
 
+**How often it calls Kohler, and what that costs.**
+
+* **While connected:** at most **8 calls a day** per valve (one every three hours of silence).
+  Fewer while the valve is in use.
+* **While disconnected:** retries after 1 minute, then 2, then every 5 minutes. After an hour
+  they slow to every 15 minutes; after a day, hourly. Retries are part of recovery and run
+  whether or not this sensor is enabled.
+* **What it costs:** only the calls themselves. This integration is built to call Kohler's cloud
+  when you control the water and otherwise just listen to the push (MQTT) messages the valve
+  sends. This sensor adds one cheap call every three hours of silence, so the cost is a few more
+  cloud calls, not a price. Leaving it on is the intended setup.
+
+**Turning the sensor off stops the three-hour call.** With **Valve Reachable Online** disabled
+the valve gets no quiet-hours check, so a valve that drops off the cloud while nothing is using it
+is no longer found within three hours: it is found at your first command, which fails as offline
+and then starts recovery. See *Disabling a diagnostic* below for exactly what keeps running.
+
+⚠️ **An Anthem valve comes back online much more slowly than an Anthem+ controller.** After a
+Kohler cloud outage or a Wi-Fi drop, an Anthem+ controller is normally back within a few
+minutes. The Anthem valve can take **hours, or never come back on its own**. A power cycle —
+unplug the valve, then plug it back in — usually brings it back online right away. Until it is
+back, the shower still works at the wall, but nothing here can control it.
+
 All are diagnostic entities. Their names can change without changing existing unique IDs.
 Disabling a diagnostic does not disable recovery: the coordinator owns the watches.
 
-**Disabling a device's reachability sensor turns off its three-hour check.** With **Valve
+**Disabling a diagnostic.** Disabling a device's reachability sensor turns off its three-hour check. With **Valve
 Reachable Online** disabled the valve gets no quiet-hours check; with **System Controller
 Reachable** disabled, the controller gets none. Recovery is unchanged: recovery after an MQTT
 drop, retries during an outage, and the check when the controller reports water on but the

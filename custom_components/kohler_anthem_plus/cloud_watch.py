@@ -70,6 +70,10 @@ class CloudConnectionWatch:
         self.blank_since: float | None = None
         self._blank_record_id: Any = _NO_RECORD
         self._blank_answered = False
+        # True until a complete Connected answer has counted as heard: set at start, and again by
+        # a Disconnected. A quiet check that finds the device Connected the whole time must not
+        # count as hearing it (owner, 2026-11-29): only the device's own message does.
+        self._check_may_hear = True
         self._outage_reported = False
         self.hostname: str | None = None
         self.links: dict[int, bool | None] = {1: None}
@@ -127,6 +131,15 @@ class CloudConnectionWatch:
         back. Kept as a flag rather than an order of wall times, which a clock step can swap.
         """
         return self._connected is True and self.blank_since is not None and not self._blank_answered
+
+    @property
+    def checked_at(self) -> float | None:
+        """Wall time of the last answer the cloud gave about the device: Connected or Disconnected.
+
+        A failed read does not move it. For the reachability text; `last_checked_at` is the
+        same instant as a datetime.
+        """
+        return self._checked_at
 
     @property
     def last_checked_at(self) -> datetime | None:
@@ -211,6 +224,7 @@ class CloudConnectionWatch:
         self.blank_since = None
         self._blank_record_id = _NO_RECORD
         self._reported = "Disconnected"
+        self._check_may_hear = True
         self._stale = False
         self._last_error = None
         self._local = None
@@ -236,6 +250,7 @@ class CloudConnectionWatch:
         self._trigger = "mqtt"
         self._checked_at = time.time()
         self.heard_at = self._message_at = self._checked_at
+        self._check_may_hear = False
         self._blank_answered = True
         self._arm_quiet_timer()
         if returning:
@@ -502,8 +517,13 @@ class CloudConnectionWatch:
                     and not isinstance(record, bool) and self._message_at >= record
                 )
             return
-        if kind == "complete":
+        if kind == "complete" and (self._check_may_hear or self.heard_at is None or self.blank_since is not None):
+            # Only a check that brings news counts: the first Connected answer after a
+            # Disconnected, after a restart, or one that fills a blank record. A routine check
+            # of a device that stayed Connected leaves the last-heard time alone, so the text
+            # keeps `Connected, last checked <when it last spoke>`.
             self.heard_at = self._checked_at
+            self._check_may_hear = False
         # Complete or partly filled: the record has the valve's state again, or some of it.
         self.blank_since = None
         self._blank_record_id = _NO_RECORD
