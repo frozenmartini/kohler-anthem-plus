@@ -28,7 +28,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTemperature, UnitOfTime
-from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -81,7 +81,7 @@ async def async_setup_entry(
 
     # One set per valve — each is its own device with its own state and layout.
     for valve in coordinator.valves:
-        _async_adopt_reachability_row(hass, entry, valve)
+        _async_remove_retired_reachability_row(hass, valve)
         entities += [
             ValveStatusSensor(coordinator, valve),
             ValveLastUpdateSensor(coordinator, valve),
@@ -241,58 +241,29 @@ class ValveLastUpdateSensor(ValveDiagnosticSensor):
         return datetime.fromtimestamp(state.last_update, tz=timezone.utc)
 
 
-def _async_adopt_reachability_row(hass: HomeAssistant, entry: ConfigEntry, valve: Valve) -> None:
-    """Move the retired "Valve Reachable Online" binary sensor's registry row to the text sensor.
+def _async_remove_retired_reachability_row(hass: HomeAssistant, valve: Valve) -> None:
+    """Remove the retired "Valve Reachable Online" binary sensor's registry row.
 
     Until 2026-10-31 it was a connectivity binary sensor, `<device id>_cloud_connection`.
-    A sensor cannot take over a binary sensor's row, so the old row is removed and the new
-    one created in its image: the same object id (only the domain changes, `binary_sensor.`
-    becomes `sensor.`), and the owner's choices on it — hidden, disabled, name, area.
+    The text sensor is a new entity with its own unique id, so it starts enabled and visible
+    like any new entity (owner, 2026-11-29); nothing is carried over from the old row, whose
+    hidden flag would otherwise keep the sensor hidden on every install that upgrades.
 
     Looked up by exact unique id, never by suffix: the controller's "System Controller
-    Reachable" binary sensor is also `<its device id>_cloud_connection` and stays.
-
-    The new row is created with its own name (`has_entity_name`, `original_name`): Home
-    Assistant refuses an area on an entity with no name of its own. Nothing here may stop
-    the platform loading, so a failure is logged and the sensor is created fresh instead.
+    Reachable" binary sensor is also `<its device id>_cloud_connection` and stays. Nothing here
+    may stop the platform loading, so a failure is logged and the platform carries on.
     """
     registry = er.async_get(hass)
     old_id = registry.async_get_entity_id("binary_sensor", DOMAIN, cloud_connection_unique_id(valve.device_id))
-    old = registry.async_get(old_id) if old_id else None
-    if old is None:
+    if old_id is None:
         return
     try:
-        registry.async_remove(old.entity_id)
-        new = registry.async_get_or_create(
-            "sensor",
-            DOMAIN,
-            valve_reachability_unique_id(valve.device_id),
-            config_entry=entry,
-            device_id=old.device_id,
-            suggested_object_id=split_entity_id(old.entity_id)[1],
-            disabled_by=old.disabled_by,
-            hidden_by=old.hidden_by,
-            has_entity_name=True,
-            original_name=ValveReachableOnlineSensor._attr_name,
-            entity_category=EntityCategory.DIAGNOSTIC,
-        )
-        # `async_get_or_create` turns `disabled_by=None` into integration-disabled when the
-        # entry has "Enable newly added entities" off, so the owner's enabled sensor would
-        # come back disabled — and its device's 3-hour quiet check with it. Set it back.
-        changes: dict[str, Any] = {}
-        if new.disabled_by != old.disabled_by:
-            changes["disabled_by"] = old.disabled_by
-        if old.name:
-            changes["name"] = old.name
-        if old.area_id:
-            changes["area_id"] = old.area_id
-        if changes:
-            registry.async_update_entity(new.entity_id, **changes)
+        registry.async_remove(old_id)
     except Exception:  # noqa: BLE001 - the sensors must load whatever the registry says
         _LOGGER.warning(
-            "Could not carry %s over to the Valve Reachable Online text sensor; it is "
-            "created fresh",
-            old.entity_id,
+            "Could not remove the retired Valve Reachable Online binary sensor %s; remove it in "
+            "Settings > Devices & services > Entities if it shows as unavailable",
+            old_id,
             exc_info=True,
         )
 

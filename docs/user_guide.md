@@ -1289,7 +1289,7 @@ automation:
   - alias: Anthem valve offline
     triggers:
       - trigger: state
-        entity_id: sensor.anthem_valve_cloud_connection
+        entity_id: sensor.anthem_valve_valve_reachable_online
         attribute: reachable
         to: false
     actions:
@@ -1346,10 +1346,11 @@ Disconnected or after a Home Assistant restart.
 | `Disconnected, last heard 1:46 AM, last checked 5:12 AM` | Kohler's cloud cannot reach the valve. *Last heard* is the valve's last message; *last checked* is the last time Kohler's cloud answered "Disconnected", so you can see the integration is still looking. A failed call (Kohler itself unreachable) does not move it |
 
 Its `reachable` attribute is true or false (empty before the first answer), and `last_heard`
-gives the time in full. Before 2026-10-31 this was an on/off sensor. An existing install keeps
-its entity id with `sensor.` in place of `binary_sensor.` (for example
-`sensor.anthem_valve_cloud_connection`), along with its area, name and hidden setting; an
-automation that checked it for `on` or `off` needs the `reachable` attribute instead.
+gives the time in full. In earlier versions this was an on/off sensor. The text sensor is a
+new entity: the update removes the old one and adds this one, enabled and visible, with a new
+entity id (search for **Valve Reachable Online**; the examples below use
+`sensor.anthem_valve_valve_reachable_online`). An automation or dashboard that used the old
+sensor needs the new entity, and the `reachable` attribute instead of `on` or `off`.
 
 **How often it calls Kohler, and what that costs.**
 

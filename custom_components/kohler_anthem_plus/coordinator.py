@@ -3003,7 +3003,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Disabling "Valve Reachable Online" or "System Controller Reachable" turns off that
         device's quiet check, and nothing else. Read from the registry each time the check is
         due, so no reload is needed. Exact unique ids, as in the sensor platform's
-        `_async_adopt_reachability_row`: the valve's text sensor, the controller's binary
+        `_async_remove_retired_reachability_row`: the valve's text sensor, the controller's binary
         sensor. No row yet (a fresh install before the platform ran) counts as enabled.
         """
         if isinstance(device, Valve):
