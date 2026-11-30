@@ -78,3 +78,33 @@ jobs:
             # edited by hand after publishing.
             echo "::notice::$TAG is already published; leaving its notes alone."
           fi
+
+      # hacs.json says zip_release, so the Marketplace installs a release by downloading
+      # kohler_anthem_plus.zip from it - a release without that file cannot be installed. The
+      # download count the Marketplace shows is this file's GitHub download_count, which is why
+      # the zip exists at all. The files sit at the zip's top level: the Marketplace unpacks it
+      # straight into custom_components/kohler_anthem_plus/.
+      - name: Attach the component zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          ZIP="kohler_anthem_plus.zip"
+          (cd custom_components/kohler_anthem_plus && zip -X -r "$GITHUB_WORKSPACE/$ZIP" . -x '*__pycache__*' '*.pyc')
+          unzip -l "$ZIP" | grep -q ' manifest.json$' || {
+            echo "::error::$ZIP has no top-level manifest.json."
+            exit 1
+          }
+
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "true" ]; then
+            # A draft has no downloads yet, so replacing the file loses nothing.
+            gh release upload "$TAG" "$ZIP" --clobber
+            echo "::notice::Attached $ZIP to the draft for $TAG."
+          elif ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx "$ZIP"; then
+            gh release upload "$TAG" "$ZIP"
+            echo "::notice::$TAG was published without $ZIP; attached it."
+          else
+            # Replacing a published release's zip would reset its download count.
+            echo "::notice::$TAG already has $ZIP; leaving it alone."
+          fi

@@ -1,5 +1,7 @@
 {
   "name": "Kohler Anthem Plus",
   "render_readme": true,
+  "zip_release": true,
+  "filename": "kohler_anthem_plus.zip",
   "homeassistant": "2025.11.0"
 }
