@@ -3,7 +3,8 @@
   "name": "Kohler Anthem Plus",
   "after_dependencies": [
     "energy",
-    "recorder"
+    "recorder",
+    "trace"
   ],
   "codeowners": [
     "@frozenmartini"
