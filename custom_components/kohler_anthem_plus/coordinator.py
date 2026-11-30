@@ -23,6 +23,7 @@ import os
 import time
 import uuid
 from collections import Counter, deque
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -95,6 +96,7 @@ from .anthem_plus.valve_hex import (
     preset_words_to_pair,
 )
 from .cloud_watch import CloudConnectionWatch
+from .anthem_plus.usage import _number
 from .water_usage import WaterUsage
 
 # DEV CAPTURE SEAM. The author's own always-on capture — raw MQTT plus the cutoff and
@@ -138,6 +140,8 @@ from .const import (
     CONF_VALVES,
     CONF_VALVE_MODEL,
     CONF_ZONE_OUTLETS,
+    CONF_ZONE_SOURCE,
+    ZONE_SOURCE_CONTROLLER,
     WARMUP_CONTEXT_AFTER_SECONDS,
     WARMUP_CONTEXT_BEFORE_SECONDS,
     WARMUP_CONTEXT_MAX_MESSAGES,
@@ -427,6 +431,52 @@ class Controller:
 def controller_names(devices: list[Device]) -> dict[str, str]:
     """Home Assistant device name per controller, keyed by device id. See `_device_names`."""
     return _device_names(devices, DEVICE_NAME_CONTROLLER)
+
+
+def split_is_from_controller(data: Mapping[str, Any]) -> bool:
+    """Whether the entry's outlet split came from an Anthem Plus controller, not a valve.
+
+    New entries say so in `CONF_ZONE_SOURCE`. An entry saved before that key existed is
+    judged by its two stored fields: a save from a single valve's own answer, or from the
+    setup dialog's model, stores that model's own split, so a split that differs from the
+    stored model's is a controller's (only a two-valve controller save differs: valve 1's
+    model never equals the two zones' totals).
+    """
+    source = data.get(CONF_ZONE_SOURCE)
+    if source is not None:
+        return source == ZONE_SOURCE_CONTROLLER
+    stored = data.get(CONF_ZONE_OUTLETS)
+    if not (isinstance(stored, (list, tuple)) and len(stored) == 2):
+        return False
+    catalogue = get_valve_model(data[CONF_VALVE_MODEL])
+    return (int(stored[0]), int(stored[1])) != (
+        catalogue.outlets_valve1,
+        catalogue.outlets_valve2,
+    )
+
+
+def starting_valve_model(data: Mapping[str, Any], entry_model: ValveModel) -> ValveModel:
+    """The layout an Anthem Valve is built with until its own settings say (`async_seed`).
+
+    The Anthem Valve and the Anthem Plus controller are separate systems (owner, 2026-11-30):
+    an account can hold both, and a controller's own wired valves are not the account's
+    Anthem Valves. So a valve's layout comes from its own settings only. When setup read no
+    valve and saved a controller's split, there is nothing known about this valve, and it
+    starts as the catalogue K-28210 (one zone, three outlets): a layout that never invents a
+    second zone is the safer guess. A missing zone comes back after a reload once the valve's
+    read works, while a phantom zone puts controls on screen that drive outlets that do not
+    exist. The controller's valve-1 model (`CONF_VALVE_MODEL` there) is the other system's
+    too, so it is not the fallback either.
+
+    A valve- or user-sourced split already holds a valve type's layout, which is used as
+    stored. The old guard stays for it: a valve body has at most three outlets per zone, so a
+    split over that falls back to the entry's catalogue model.
+    """
+    if split_is_from_controller(data):
+        return get_valve_model("K-28210")
+    if max(entry_model.outlets_valve1, entry_model.outlets_valve2) > 3:
+        return get_valve_model(data[CONF_VALVE_MODEL])
+    return entry_model
 
 
 def valve_names(devices: list[Device]) -> dict[str, str]:
@@ -756,7 +806,7 @@ class Valve:
         if not self._record_is_blank(payload):
             return set()
         created = payload.get("createdTimestamp")
-        if isinstance(created, bool) or not isinstance(created, (int, float)):
+        if not _number(created):
             return set()
         down_now = self.coordinator.stream_down_total()
         kept = set()
@@ -1348,12 +1398,12 @@ class Valve:
                 # decision. It fired on every start of every dual-product install whether or
                 # not the durations differed, which this integration cannot know: the hub's
                 # Max Shower Duration is not readable from the cloud (local API only, and
-                # storing the hub PIN was ruled out). The warning that remains is
-                # evidence-based and one-directional: `runtime_cutoff.py` warns when an
-                # observed minute-boundary stop shows the controller PREEMPTING the valve
-                # (hub limit below the valve's — Endless Shower silently defeated, and the
-                # valve side is the one this integration can write). A controller sweep past
-                # the valve's limit is journalled but not warned: no HA-side action exists.
+                # storing the hub PIN was ruled out). `runtime_cutoff.py` no longer warns
+                # when an observed minute-boundary stop shows the controller PREEMPTING the
+                # valve (hub limit below the valve's — Endless Shower silently defeated): that
+                # warning was removed 2026-11-24, owner's decision, and preemption, like a
+                # controller sweep past the valve's limit, is journalled only. The one
+                # WARNING left there is a 0x00 stop that matches an announced limit.
             else:
                 _LOGGER.warning(ENDLESS_SHOWER_NOT_SET_UP)
 
@@ -3113,7 +3163,8 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 device._schedule_warmup_reread()
         else:
             # Absent accessory fields stay unknown rather than inheriting pre-gap values.
-            device.state.music_on = device.state.steam_on = device.state.light_on = None
+            device.state.music_on = device.state.steam_on = None
+            device.state.reset_lights()
             device.state.shower_warmup = None
             device.state.apply_rest_state(payload)
             device.favorites = favorites["favorites"]
@@ -3168,12 +3219,7 @@ class KohlerAnthemPlusCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if valves:
             self._migrate_valve_settings(valves[0].device_id)
         names = valve_names(valves)
-        # A valve body has at most three outlets per zone. The entry's split can be a
-        # two-valve controller's (6 + 3) when setup read no valve, so a valve then starts
-        # from the entry's catalogue model (valve 1's) until its own settings say.
-        valve_model = self.model
-        if max(valve_model.outlets_valve1, valve_model.outlets_valve2) > 3:
-            valve_model = get_valve_model(self.entry.data[CONF_VALVE_MODEL])
+        valve_model = starting_valve_model(self.entry.data, self.model)
         self.valves = [
             Valve(
                 self,

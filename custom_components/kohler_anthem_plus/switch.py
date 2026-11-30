@@ -31,6 +31,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import EntityCategory
 
 from .blip_hold import OnBlipHold
@@ -76,6 +77,15 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = []
     # A valve has a "Water usage" switch only on an account with no controller.
     usage_valves = {device.device_id for kind, device in usage_devices(coordinator) if kind == "valve"}
+    # An account that had a valve-only "Water usage" switch and later gained a controller
+    # keeps that registry row as "no longer provided" for ever, so remove it. The options key
+    # stays: it lets the switch come back as it was if the controller is removed.
+    if coordinator.controllers:
+        registry = er.async_get(hass)
+        for valve in coordinator.valves:
+            stale = registry.async_get_entity_id("switch", DOMAIN, f"{valve.device_id}_water_usage_daily")
+            if stale:
+                registry.async_remove(stale)
 
     # One set per valve. An Anthem Plus controller has no per-outlet command: outlets are
     # chosen by activating a favourite, so a controller-only account gets no outlet
@@ -231,10 +241,11 @@ class EndlessShowerSwitch(KohlerValveEntity, SwitchEntity):
     studies (`docs/case_studies/`), the valve fires marginally early and the controller
     marginally late, so with equal durations the valve always cuts first and there is always a
     pause to act on. **If the controller's is shorter, it stops the shower and nothing
-    restarts it.** Since 2026-08-22 that mismatch is warned about only on evidence — a
-    minute-boundary stop showing the controller preempting the valve (`runtime_cutoff.py`) —
-    not nagged unconditionally at toggle or startup: the hub's number is not readable from
-    the cloud, so the integration cannot know whether the durations differ until one fires.
+    restarts it.** Since 2026-08-22 the mismatch is not nagged at toggle or startup: the
+    hub's number is not readable from the cloud, so the integration cannot know whether the
+    durations differ until one fires. The controller preempting the valve is journalled only
+    (`runtime_cutoff.py`; its warning was removed 2026-11-24). The one WARNING left there is
+    a 0x00 stop that matches an announced limit.
 
     State lives in the config entry's **options**, per valve under `CONF_VALVES`, so the
     setting survives a restart.
@@ -306,9 +317,9 @@ class EndlessShowerSwitch(KohlerValveEntity, SwitchEntity):
 
         _LOGGER.warning(ENDLESS_SHOWER_ON, describe_duration(known))
         # The "match the durations" nag that used to follow here (and on every start) was
-        # removed 2026-08-22 — see the note beside ENDLESS_SHOWER_ON in `coordinator.py`:
-        # the mismatch warning is evidence-based now, and fires only when the controller is
-        # observed preempting the valve.
+        # removed 2026-08-22 — see the note beside ENDLESS_SHOWER_ON in `coordinator.py`.
+        # The controller preempting the valve is only journalled now (`runtime_cutoff.py`);
+        # the one WARNING left there is a 0x00 stop matching an announced limit.
 
     @property
     def extra_state_attributes(self) -> dict[str, object]:

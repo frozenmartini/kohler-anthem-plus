@@ -762,7 +762,8 @@ from device evidence, not an elapsed-time verdict. Two discovery conditions ask:
 activity — every `SHOWER_VALVE_STS` in the captured favourite bursts reads `z1:OFF z2:OFF` — so
 a missing valve message there means nothing.
 
-Surfaced as `sensor.anthem_valve_cloud_connection` ("Valve Reachable Online"), a text sensor since
+Surfaced as `sensor.anthem_valve_valve_reachable_online` ("Valve Reachable Online"; it replaced
+`binary_sensor.anthem_valve_cloud_connection` in 1.0.0), a text sensor since
 2026-10-31 (`sensor.reachability_text`; it was a binary sensor). A **failed** read is never a verdict:
 "we cannot reach Kohler" and "Kohler cannot reach the valve" are different faults.
 

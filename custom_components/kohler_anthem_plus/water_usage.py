@@ -194,11 +194,7 @@ class UsageStatistic:
         found = (rows or {}).get(self.statistic_id) or []
         if found:
             row = found[0]
-            self._last = {
-                "start": datetime.fromtimestamp(row["start"], timezone.utc),
-                "state": float(row.get("state") or 0.0),
-                "sum": float(row.get("sum") or 0.0),
-            }
+            self._last = _row(row)
         self._read = True
         return self._last
 
@@ -213,14 +209,7 @@ class UsageStatistic:
         found = await get_instance(self._hass).async_add_executor_job(
             statistics_during_period, self._hass, start, end, {self.statistic_id}, "hour", None, {"state", "sum"}
         )
-        return [
-            {
-                "start": datetime.fromtimestamp(row["start"], timezone.utc),
-                "state": float(row.get("state") or 0.0),
-                "sum": float(row.get("sum") or 0.0),
-            }
-            for row in (found or {}).get(self.statistic_id) or []
-        ]
+        return [_row(row) for row in (found or {}).get(self.statistic_id) or []]
 
     async def async_newest(self) -> dict[str, Any] | None:
         """The newest row, read fresh from the recorder rather than from what is kept here.
@@ -609,13 +598,13 @@ class WaterUsage:
         for name in _STATISTICS:
             statistic = track.statistic(name)
             last = await statistic.async_newest()
-            newest = last["start"].astimezone(timezone.utc).date() if last else None
+            newest = _row_day(last) if last else None
             recheck: list[dict[str, Any]] = []
             off_noon: list[str] = []
             if last:
                 window = day_noon(recheck_start(newest, WATER_USAGE_RECHECK_DAYS).isoformat())
                 for row in await statistic.async_rows(window, last["start"] + timedelta(hours=1)):
-                    day = row["start"].astimezone(timezone.utc).date()
+                    day = _row_day(row)
                     if row["start"] == day_noon(day.isoformat()):
                         recheck.append(row)
                     else:
@@ -744,8 +733,13 @@ class WaterUsage:
                         _LOGGER.warning("%s: %s from %s not written; the next read retries it: %s",
                                         device.name, name, first_day, err)
                         written = []
-                    if written:
+                    if written and not wrote:
+                        # Saved with the first rows, not after the loop: a cancellation (unload, HA
+                        # stop) between chunks must not leave rows without their unit, or a later
+                        # Metric switch would write litres into a gallons statistic (review 2026-11-30).
                         wrote = True
+                        track.saved_unit = track.water.unit
+                        await self._async_save()
                     if written and rewrite:
                         # Later chunks compare against, and build on, the rows as now written.
                         held[name] = [*held[name][: len(held[name]) - len(rewrite)], *rewrite]
@@ -767,9 +761,6 @@ class WaterUsage:
             )
             if len(stopped) == len(_STATISTICS):
                 break
-        if wrote:
-            track.saved_unit = track.water.unit
-            await self._async_save()
         if retry:
             self._arm_retry(device, trigger)
 
@@ -810,7 +801,12 @@ class WaterUsage:
         self._note("read_failed", device, trigger=trigger, stage=stage, chunk=chunk,
                    requested_at=_iso(requested_at), answered_in_s=self._since(requested_at),
                    error=_describe(err), reply=_reply(payload), **fields)
-        _LOGGER.debug("%s: water usage read failed (%s, %s): %s", device.name, trigger, stage, err)
+        if trigger in _RETRY.values():
+            # The retry failed too and arms nothing: say so in the normal log, not only the Report Log.
+            _LOGGER.warning("%s: water usage read failed again (%s); the next 00:05 UTC read tries again: %s",
+                            device.name, stage, err)
+        else:
+            _LOGGER.debug("%s: water usage read failed (%s, %s): %s", device.name, trigger, stage, err)
         self._arm_retry(device, trigger)
 
     def _arm_retry(self, device: DeviceUsage, trigger: str) -> None:
@@ -869,6 +865,15 @@ def _plan_summary(plan: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "recheck_days": len(entry.get("recheck") or []),
         }
     return summary
+
+
+def _row(row: dict[str, Any]) -> dict[str, Any]:
+    """A recorder statistics row as the `{start, state, sum}` dict this module works with."""
+    return {
+        "start": datetime.fromtimestamp(row["start"], timezone.utc),
+        "state": float(row.get("state") or 0.0),
+        "sum": float(row.get("sum") or 0.0),
+    }
 
 
 def _row_day(row: dict[str, Any]) -> date:

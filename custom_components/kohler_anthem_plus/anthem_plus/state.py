@@ -1020,16 +1020,6 @@ class HubState:
         known = [g.is_on for g in self.lights.values() if g.is_on is not None]
         return any(known) if known else None
 
-    @light_on.setter
-    def light_on(self, value: None) -> None:
-        # Exists for one caller: the REST reseed in the coordinator clears the accessory
-        # flags with `music_on = steam_on = light_on = None` before re-reading, so that
-        # fields the new read omits stay unknown instead of inheriting pre-gap values. A
-        # true/false has no meaning on a derived value and is refused rather than ignored.
-        if value is not None:
-            raise AttributeError("light_on is derived from `lights`; set a group instead")
-        self.reset_lights()
-
     def reset_lights(self) -> None:
         """Forget what is known about every light group, keeping the groups listed.
 

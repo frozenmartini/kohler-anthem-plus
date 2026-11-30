@@ -907,7 +907,7 @@ outlet the first one opened ([issue #1](https://github.com/frozenmartini/kohler-
         - delay: "00:00:03"
         - action: number.set_value
           target:
-            entity_id: number.anthem_valve_temperature_zone_1
+            entity_id: number.anthem_valve_zone_1_temperature
           data:
             value: 108
   ```
@@ -1187,9 +1187,10 @@ You don't need this to use the integration. It is here for the curious.
 - **Commands go out one way and state comes back another.** Commands are sent through Kohler's
   Konnect REST API. State comes back through an Azure IoT Hub MQTT stream that Kohler's cloud
   publishes to.
-- **Nothing is checked on a timer.** The REST API is read for state only twice: once at setup,
-  and again each time the MQTT connection comes back. That second read is needed because the
-  stream replays no history.
+- **Shower state is never polled.** The REST API is read for state only at setup and again
+  each time the MQTT connection comes back. That second read is needed because the stream
+  replays no history. Two things do run on a timer: the check that each device is reachable,
+  every 3 hours, and the water usage read, once a day when you turn it on.
 - **The valve takes a hex command word.** It packs the temperature, the flow and the outlets
   into four bytes. The layout is in [`gcs/valve_hex.md`](gcs/valve_hex.md).
 - **The controller takes favourites.** You can start its default shower or one of its

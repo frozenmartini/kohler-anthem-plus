@@ -140,6 +140,7 @@ account keeps its valve switch. The controller's figures are the ones the Konnec
 - **A hole in the middle is not filled.** Rows deleted by hand with later rows kept are not looked for. Delete the whole
   statistic and let the switch refill it.
 - **The API is undocumented** and Kohler can change it without notice.
-- **If Kohler refuses a read,** the switch retries and writes nothing until it works. The long read from January 2022
-  (1,767 days in one request) has come back whole from a valve's usage history. A refusal, with Kohler's reply, is in
+- **If Kohler refuses a read,** the switch retries and writes nothing until it works. The days are asked for in
+  chunks of 1,750 days at most, so an account that goes back to January 2022 needs two requests. A read of about 1,767
+  days has come back whole from a valve's usage history. A refusal, with Kohler's reply, is in
   the Report Log.

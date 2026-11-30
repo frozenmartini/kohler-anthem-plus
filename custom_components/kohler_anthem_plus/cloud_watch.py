@@ -15,6 +15,7 @@ from homeassistant.helpers.event import async_call_later
 from .anthem_plus import AuthError, AuthUnavailable, DeviceOffline, KohlerError
 from .anthem_plus.connectivity import RecoveryBackoff, error_label, local_hostname
 from .anthem_plus.const import MSG_HUB_SHOWER_VALVE
+from .anthem_plus.usage import _number
 from .const import CLOUD_CHECK_COOLDOWN_SECONDS, CLOUD_CHECK_PAIR_WINDOW_SECONDS, CLOUD_CHECK_QUIET_SECONDS
 
 _LOGGER = logging.getLogger(__name__)
@@ -513,8 +514,7 @@ class CloudConnectionWatch:
                 self._blank_record_id = record
                 self.blank_since = self._checked_at
                 self._blank_answered = (
-                    self._message_at is not None and isinstance(record, (int, float))
-                    and not isinstance(record, bool) and self._message_at >= record
+                    self._message_at is not None and _number(record) and self._message_at >= record
                 )
             return
         if kind == "complete" and (self._check_may_hear or self.heard_at is None or self.blank_since is not None):

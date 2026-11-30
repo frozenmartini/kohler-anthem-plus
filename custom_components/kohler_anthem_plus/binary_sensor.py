@@ -278,6 +278,7 @@ class ControllerCloudConnectionSensor(KohlerControllerEntity, BinarySensorEntity
 
     Local liveness does not enable cloud control. Enabled, hidden and diagnostic;
     coordinator-owned recovery does not depend on whether this entity is enabled.
+    Disabling it does turn off the controller's 3-hour reachability check.
     """
 
     _attr_name = "System Controller Reachable"

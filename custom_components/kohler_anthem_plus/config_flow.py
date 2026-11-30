@@ -69,6 +69,10 @@ from .anthem_plus.models import (
 from .const import (
     CONF_REFRESH_TOKEN,
     CONF_ZONE_OUTLETS,
+    CONF_ZONE_SOURCE,
+    ZONE_SOURCE_CONTROLLER,
+    ZONE_SOURCE_USER,
+    ZONE_SOURCE_VALVE,
     CONF_TEMPERATURE_UNIT,
     CONF_TENANT_ID,
     CONF_VALVE_MODEL,
@@ -166,6 +170,8 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         #: The controller's valves, when its configuration says (one or two, and each
         #: valve's model). Set, setup asks no valve model, whatever the split.
         self._kohler_valve_setup: ValveSetup | None = None
+        # Whose answer `_kohler_topology` is: a ZONE_SOURCE_* value, or None when nothing answered.
+        self._kohler_zone_source: str | None = None
         self._board_init()
 
     # ------------------------------------------------------------------ #
@@ -233,6 +239,7 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         (`valve_setup_from_hub_configuration`); that is kept in `_kohler_valve_setup`.
         """
         self._kohler_valve_setup = None
+        self._kohler_zone_source = None
         # The first valve that answers. As with the controllers below, this only decides
         # the entry's model; at setup each valve reads its own layout from the same
         # endpoint, so a second valve of a different model is not held to this answer.
@@ -244,6 +251,7 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
                     _LOGGER.debug(
                         "Topology from valve %s: %s", valve.device_id, detected
                     )
+                    self._kohler_zone_source = ZONE_SOURCE_VALVE
                     return detected
             except (AuthError, KohlerError) as err:
                 _LOGGER.debug(
@@ -267,12 +275,14 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
                         setup.zones,
                     )
                     self._kohler_valve_setup = setup
+                    self._kohler_zone_source = ZONE_SOURCE_CONTROLLER
                     return setup.zones
                 detected = topology_from_hub_configuration(configuration)
                 if detected:
                     _LOGGER.debug(
                         "Topology from controller %s: %s", controller.device_id, detected
                     )
+                    self._kohler_zone_source = ZONE_SOURCE_CONTROLLER
                     return detected
             except (AuthError, KohlerError) as err:
                 _LOGGER.debug(
@@ -292,9 +302,15 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
     ) -> ConfigFlowResult:
         if user_input is not None:
             chosen = get_valve_model(user_input[CONF_VALVE_MODEL])
-            return await self._async_save(
-                chosen.sku, (chosen.outlets_valve1, chosen.outlets_valve2)
+            split = (chosen.outlets_valve1, chosen.outlets_valve2)
+            # A detected split that matched a catalogue model comes back through here with
+            # that model, so it keeps whoever detected it; anything else was the user's pick.
+            source = (
+                self._kohler_zone_source
+                if self._kohler_topology == split and self._kohler_zone_source
+                else ZONE_SOURCE_USER
             )
+            return await self._async_save(chosen.sku, split, source)
 
         # The controller said which valves it has: skip the question, and save the split
         # it reported. A two-valve split (6 + 3, 6 + 6) matches no catalogue model, so
@@ -306,7 +322,9 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
                 " + ".join(setup.valves),
                 describe_topology(setup.zones),
             )
-            return await self._async_save(setup.valves[0], setup.zones)
+            return await self._async_save(
+                setup.valves[0], setup.zones, ZONE_SOURCE_CONTROLLER
+            )
 
         # Detection succeeded and matches a catalogue model: skip the question entirely.
         detected = self._kohler_topology
@@ -327,12 +345,16 @@ class KohlerAnthemPlusConfigFlow(LightBoardFlowMixin, ConfigFlow, domain=DOMAIN)
         )
 
     async def _async_save(
-        self, valve_model: str, zones: tuple[int, int]
+        self, valve_model: str, zones: tuple[int, int], source: str
     ) -> ConfigFlowResult:
-        """Create the entry, or on reauth update it, with a valve model and its split."""
+        """Create the entry, or on reauth update it, with a valve model, its split and whose it is.
+
+        `source` is rewritten on reauth too, so an entry saved from a controller's split
+        while every valve read failed is corrected by the next sign-in that reads a valve."""
         data = {k: v for k, v in self._kohler_data.items() if k != "has_device"}
         data[CONF_VALVE_MODEL] = valve_model
         data[CONF_ZONE_OUTLETS] = [int(zones[0]), int(zones[1])]
+        data[CONF_ZONE_SOURCE] = source
         if self._kohler_reauth:
             entry_id = self.context.get("entry_id")
             entry = (

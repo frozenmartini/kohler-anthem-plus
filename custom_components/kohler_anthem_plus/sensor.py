@@ -37,6 +37,7 @@ from homeassistant.util import dt as dt_util
 
 from .anthem_plus.models import OutletStateSource, resolve_outlet_source
 from .anthem_plus.valve_hex import encode_word
+from .cloud_watch import _utc_iso
 from .const import (
     DOMAIN,
     EXPOSE_CONTROLLER_WATER_STATE,
@@ -273,7 +274,8 @@ def _clock(stamp: float, now: float) -> tuple[str, float | None]:
 
     `5:51 AM` today; `Oct 30, 5:51 AM` on an earlier day, with the year when it is not this
     one. A time shown from today goes stale at local midnight, when the date has to be
-    added, so that is returned too.
+    added, so that is returned too. A date from earlier this year goes stale at New Year,
+    when the year has to be added, so that is returned for it.
     """
     when = dt_util.as_local(datetime.fromtimestamp(stamp, timezone.utc))
     today = dt_util.as_local(datetime.fromtimestamp(now, timezone.utc)).date()
@@ -281,6 +283,8 @@ def _clock(stamp: float, now: float) -> tuple[str, float | None]:
     if when.date() == today:
         return text, dt_util.start_of_local_day(today + timedelta(days=1)).timestamp()
     day = f"{when:%b} {when.day}" + (f" {when.year}" if when.year != today.year else "")
+    if when.year == today.year:
+        return f"{day}, {text}", dt_util.start_of_local_day(today.replace(year=today.year + 1, month=1, day=1)).timestamp()
     return f"{day}, {text}", None
 
 
@@ -367,7 +371,7 @@ class ValveReachableOnlineSensor(KohlerValveEntity, SensorEntity):
         heard = watch.heard_at
         return {
             "reachable": watch.connected,
-            "last_heard": None if heard is None else datetime.fromtimestamp(heard, timezone.utc).isoformat(),
+            "last_heard": _utc_iso(heard),
             **watch.attributes,
         }
 

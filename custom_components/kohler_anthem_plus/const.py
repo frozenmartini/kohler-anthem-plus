@@ -60,6 +60,17 @@ CONF_VALVE_MODEL = "valve_model"
 # The detected outlet split, e.g. [3, 3]. Stored alongside the SKU so an install that does
 # not match a catalogue model still works, and so a later SKU rename cannot change topology.
 CONF_ZONE_OUTLETS = "zone_outlets"
+# Where that split came from: "valve" (an Anthem Valve's own settings), "controller" (an Anthem
+# Plus controller's configuration) or "user" (the model chosen in the setup dialog). A string
+# rather than a boolean because a valve's own split and a user's choice are both safe starting
+# points for a valve and a controller's is not, and a third value costs nothing. The Anthem
+# Valve and the Anthem Plus controller are separate systems (owner, 2026-11-30), so a valve
+# never starts from a controller's split; see `starting_valve_model` in coordinator.py. Absent
+# on entries saved before 1.0.0; rewritten on every setup and reauth.
+CONF_ZONE_SOURCE = "zone_source"
+ZONE_SOURCE_VALVE = "valve"
+ZONE_SOURCE_CONTROLLER = "controller"
+ZONE_SOURCE_USER = "user"
 CONF_TEMPERATURE_UNIT = "temperature_unit"
 CONF_WATER_UNITS = "water_units"
 # The Azure IoT Hub identity this install registers as, generated once and then reused.
@@ -259,9 +270,10 @@ ENDLESS_SHOWER_ON = (
 # storing the hub PIN was ruled out), so the nag fired regardless. The advice itself still
 # holds — the valve fires marginally early, the controller marginally late, so equal
 # durations mean the valve's restorable `0x40` always wins — and the mismatch warning that
-# remains is evidence-based: `runtime_cutoff.py` warns when a minute-boundary stop shows the
-# controller preempting the valve (the direction with a valve-side fix), and only journals a
-# sweep past the valve's limit (no HA-side action exists).
+# remains is evidence-based: `runtime_cutoff.py` journals a minute-boundary stop that shows the
+# controller preempting the valve, and a sweep past the valve's limit, but warns on neither (the
+# preemption warning was removed 2026-11-24, owner's decision). The one WARNING left there is a
+# 0x00 stop that matches an announced limit.
 
 # A cutoff was caught and the shower put back. %s is the local time it was cut off.
 ENDLESS_SHOWER_RESTARTED = "Max Shower Duration reached at %s. Restarted the shower."
@@ -718,8 +730,9 @@ WATER_USAGE_DAILY_MINUTE = 5
 WATER_USAGE_IMPORT_FROM = "2022-01-01"
 # Days per `Interval=Day` request when importing or catching up. On 2026-11-02 Kohler answered
 # 1,767 days (2022-01-01 to that day, the longest import the read from WATER_USAGE_IMPORT_FROM
-# can ask for) in one reply for both the valve and the controller, in under 2 s; 1,750 keeps a
-# margin, so an import is one request. (Was 120, from 124 days accepted on 2026-11-01.)
+# can ask for) in one reply for both the valve and the controller, in under 2 s. Chunks are 1,750
+# days, so an account going back to 2022-01-01 now needs two requests for its first import (that
+# span passed 1,750 days in mid-October 2026). (Was 120, from 124 days accepted on 2026-11-01.)
 WATER_USAGE_CHUNK_DAYS = 1750
 # Each read re-checks this many days up to the statistic's newest row against Kohler's reply and
 # writes again, with every row after it, a day Kohler now reports differently (owner,
